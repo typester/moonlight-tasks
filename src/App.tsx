@@ -149,8 +149,22 @@ export function App() {
         </div>
 
         <footer className="flex flex-col gap-1 border-t-[1.5px] border-border pt-[18px] pb-7 text-xs font-bold text-faint sm:flex-row sm:justify-between sm:gap-5">
-          <span>Live from the community relays (bitcraftsync, bitjita). Item icons from BitCraft by Clockwork Labs.</span>
-          <span>Not affiliated with Clockwork Labs.</span>
+          <div className="flex flex-col gap-1">
+            <span>Made by typester. Questions, ideas or bugs: ask in game or on the Moonlight Harbor Discord.</span>
+            <span>Live from the community relays (bitcraftsync, bitjita). Item icons from BitCraft by Clockwork Labs.</span>
+          </div>
+          <span className="sm:text-right">
+            A fan-made page, not affiliated with Clockwork Labs.{" "}
+            <a
+              href="https://github.com/typester/moonlight-tasks"
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary underline-offset-2 hover:underline"
+            >
+              Source on GitHub
+            </a>
+            .
+          </span>
         </footer>
       </main>
     </TooltipProvider>
