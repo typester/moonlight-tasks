@@ -14,6 +14,7 @@ import { regionModuleOfEntity } from "@/relay/relays";
 import type { Row } from "@/relay/schema";
 import { getSettings } from "@/settings";
 import { Descs, GLOBAL_MODULE, GLOBAL_TABLES, type Skill } from "./descs";
+import { initialLoadDone, LOAD_GIVE_UP_MS } from "./loading";
 import { NewTasks } from "./newTasks";
 import { notificationText, shouldNotify } from "./notifyRules";
 import { lookUp, validName } from "./player";
@@ -46,7 +47,7 @@ export interface PlayerView {
 export interface Snapshot {
   claimName: string;
   info: FeedInfo;
-  /** The first answer is in and the stations are known. */
+  /** The first load is complete (or given up on): the list can show. Never goes back to false. */
   ready: boolean;
   tasks: Task[];
   newIds: Set<string>;
@@ -81,6 +82,8 @@ class Store {
   private newTasks = new NewTasks();
   private pending = new Map<string, number>();
   private player: PlayerState = { lookup: "none", name: "" };
+  private loaded = false;
+  private firstAnswerAt: number | null = null;
   private playerToken = 0;
 
   constructor() {
@@ -127,7 +130,11 @@ class Store {
     ];
   }
 
-  private onFeed(_e: FeedEvent) {
+  private onFeed(e: FeedEvent) {
+    if (e.initial && this.firstAnswerAt === null) {
+      this.firstAnswerAt = Date.now();
+      setTimeout(() => this.schedule(), LOAD_GIVE_UP_MS + 50);
+    }
     this.schedule();
   }
 
@@ -206,6 +213,17 @@ class Store {
     const fresh = stationsKnown && this.claimFeed.info.status === "live" ? this.newTasks.observe(publicCrafts.keys(), now) : [];
     for (const id of fresh) this.pending.set(id, now);
 
+    if (!this.loaded) {
+      this.loaded = initialLoadDone({
+        firstAnswerAt: this.firstAnswerAt,
+        stationsKnown,
+        publicIds: publicCrafts.keys(),
+        progress,
+        descsSettled: descs.settled,
+        now,
+      });
+    }
+
     const rows: ClaimRows = { members, stations, publicCrafts, progress };
     const tasks = buildTasks(rows, descs);
     const ability = this.ability();
@@ -221,7 +239,7 @@ class Store {
     this.snap = {
       claimName: claim ? String(claim.name) : CLAIM_NAME,
       info: this.claimFeed.info,
-      ready: stationsKnown && this.claimFeed.info.status !== "connecting",
+      ready: this.loaded,
       tasks,
       newIds: new Set(tasks.filter((x) => this.newTasks.isNew(x.id, now)).map((x) => x.id)),
       activeIds: new Set(tasks.filter((x) => now - (this.activeAt.get(x.id) ?? 0) < ACTIVE_MS).map((x) => x.id)),

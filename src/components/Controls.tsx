@@ -14,8 +14,10 @@ const SORTS: { value: Sort; label: string }[] = [
   { value: "new", label: "Newest" },
 ];
 
-function Segment({ value, counts }: { value: View; counts: { members: number; everyone: number } }) {
-  const button = (view: View, label: string, n: number) => (
+type Counts = { members: number; everyone: number } | null;
+
+function Segment({ value, counts }: { value: View; counts: Counts }) {
+  const button = (view: View, label: string, n: number | undefined) => (
     <button
       type="button"
       aria-pressed={value === view}
@@ -26,18 +28,22 @@ function Segment({ value, counts }: { value: View; counts: { members: number; ev
       )}
     >
       {label}
-      <span className={cn("text-xs tabular-nums", value === view ? "opacity-80" : "text-faint")}>{n}</span>
+      {n === undefined ? (
+        <span className="h-3 w-5 animate-pulse rounded-full bg-current opacity-20" />
+      ) : (
+        <span className={cn("text-xs tabular-nums", value === view ? "opacity-80" : "text-faint")}>{n}</span>
+      )}
     </button>
   );
   return (
     <div className="flex w-full rounded-full border-[1.5px] border-border bg-soft p-1 sm:inline-flex sm:w-auto">
       <Tooltip>
         <TooltipTrigger render={<span className="flex flex-1 sm:flex-none" />}>
-          {button("members", "Members", counts.members)}
+          {button("members", "Members", counts?.members)}
         </TooltipTrigger>
         <TooltipContent>Claim members with storage access</TooltipContent>
       </Tooltip>
-      {button("everyone", "Everyone", counts.everyone)}
+      {button("everyone", "Everyone", counts?.everyone)}
     </div>
   );
 }
@@ -97,7 +103,7 @@ function NameField({ player }: { player: PlayerView }) {
   );
 }
 
-export function Controls({ player, counts }: { player: PlayerView; counts: { members: number; everyone: number } }) {
+export function Controls({ player, counts }: { player: PlayerView; counts: Counts }) {
   const s = useSettings();
   const found = player.lookup === "found";
   return (

@@ -17,13 +17,22 @@ interface Props {
 function ItemIcon({ task }: { task: Task }) {
   const url = iconUrl(task.icon);
   const [failed, setFailed] = useState(false);
+  const [shown, setShown] = useState(false);
   return (
     <div
       className="area-icon relative grid size-[54px] place-items-center rounded-2xl"
       style={{ background: `color-mix(in srgb, ${skillColor(task.skill)} 22%, var(--card))` }}
     >
       {url && !failed ? (
-        <img src={url} alt="" loading="lazy" className="h-11 w-auto" onError={() => setFailed(true)} />
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className={cn("h-11 w-auto transition-opacity duration-300", shown ? "opacity-100" : "opacity-0")}
+          onLoad={() => setShown(true)}
+          onError={() => setFailed(true)}
+        />
       ) : null}
       <span className="absolute -right-[5px] -bottom-[5px] rounded-full border-[1.5px] border-border bg-card px-1.5 text-[10px] leading-[17px] font-black">
         T{task.itemTier || task.stationTier}

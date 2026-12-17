@@ -3,7 +3,7 @@
 The open tasks at Moonlight Harbor's stations, live: who started each one, whether they are a member of the claim,
 and which ones you can help with. A small page for a claim in BitCraft Online.
 
-Open it at https://moonlight-tasks.typester.dev.
+Open it at https://moonlight-tasks.pages.dev.
 
 Not affiliated with or endorsed by Clockwork Labs.
 
