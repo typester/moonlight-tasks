@@ -1,0 +1,84 @@
+// The relays' messages: a Subscribe with SQL queries gets an InitialSubscription with every matching row, then a
+// TransactionUpdate whenever a matching row changes (an update is a delete and an insert of the same key).
+
+import { parseLossless } from "./relays";
+import { decode, keyOf, type Row, type TableShape } from "./schema";
+
+export interface TableUpdate {
+  table: string;
+  inserts: unknown[];
+  deletes: unknown[];
+}
+
+export type ServerMessage =
+  | { kind: "initial"; tables: TableUpdate[] }
+  | { kind: "transaction"; tables: TableUpdate[] }
+  | { kind: "error"; error: string }
+  | { kind: "other" };
+
+interface WireTable {
+  table_name: string;
+  updates: { inserts?: unknown[]; deletes?: unknown[] }[];
+}
+
+const rowOf = (r: unknown) => (typeof r === "string" ? parseLossless(r) : r);
+
+function tablesOf(list: WireTable[] | undefined): TableUpdate[] {
+  return (list ?? []).map((t) => ({
+    table: t.table_name,
+    inserts: t.updates.flatMap((u) => (u.inserts ?? []).map(rowOf)),
+    deletes: t.updates.flatMap((u) => (u.deletes ?? []).map(rowOf)),
+  }));
+}
+
+export function parseMessage(text: string): ServerMessage {
+  const msg = parseLossless(text) as Record<string, any>;
+  if (msg.InitialSubscription) return { kind: "initial", tables: tablesOf(msg.InitialSubscription.database_update?.tables) };
+  if (msg.TransactionUpdate) {
+    const committed = msg.TransactionUpdate.status?.Committed;
+    return committed ? { kind: "transaction", tables: tablesOf(committed.tables) } : { kind: "other" };
+  }
+  if (msg.TransactionUpdateLight) return { kind: "transaction", tables: tablesOf(msg.TransactionUpdateLight.update?.tables) };
+  if (msg.SubscriptionError) return { kind: "error", error: String(msg.SubscriptionError.error ?? "subscription refused") };
+  return { kind: "other" };
+}
+
+export function subscribeMessage(queries: string[], requestId: number): string {
+  return JSON.stringify({ Subscribe: { query_strings: queries, request_id: requestId } });
+}
+
+/** Rows of a table by primary key. */
+export type TableRows = Map<string, Row>;
+export type Tables = Map<string, TableRows>;
+
+export function decodeRows(shape: TableShape, rows: unknown[]): Row[] {
+  return rows.map((r) => decode(shape.shape, r) as Row);
+}
+
+/** Every table of an initial answer, keyed by primary key. Tables without a known shape are skipped. */
+export function tablesFromInitial(updates: TableUpdate[], shapes: Record<string, TableShape>): Tables {
+  const out: Tables = new Map();
+  for (const u of updates) {
+    const shape = shapes[u.table];
+    if (!shape) continue;
+    const rows = out.get(u.table) ?? new Map();
+    for (const row of decodeRows(shape, u.inserts)) rows.set(keyOf(shape, row), row);
+    out.set(u.table, rows);
+  }
+  return out;
+}
+
+/** Applies a transaction to the held tables; returns the names of the tables it touched. */
+export function applyTransaction(tables: Tables, updates: TableUpdate[], shapes: Record<string, TableShape>): Set<string> {
+  const touched = new Set<string>();
+  for (const u of updates) {
+    const shape = shapes[u.table];
+    if (!shape) continue;
+    const rows = tables.get(u.table) ?? new Map();
+    for (const row of decodeRows(shape, u.deletes)) rows.delete(keyOf(shape, row));
+    for (const row of decodeRows(shape, u.inserts)) rows.set(keyOf(shape, row), row);
+    tables.set(u.table, rows);
+    touched.add(u.table);
+  }
+  return touched;
+}

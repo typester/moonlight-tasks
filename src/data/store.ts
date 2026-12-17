@@ -1,0 +1,348 @@
+// Everything live, in one place: the claim's feed, the named character's feeds, the static rows, and what the page
+// shows built from them.
+//
+// The claim's region (idc-14 for Moonlight Harbor) is read live: the claim, its members and buildings, the whole
+// region's public crafts (filtered here to the claim's stations: a join filtered on the claim is slow on bitcraftsync
+// and streams no change on bitjita), and the progress of each public craft at those stations by its entity id.
+
+import { CLAIM_ID, CLAIM_NAME } from "@/config";
+import { levelOf } from "@/levels";
+import { chime, showNotification } from "@/notify";
+import { Feed, type FeedEvent, type FeedInfo } from "@/relay/feed";
+import type { Tables } from "@/relay/protocol";
+import { regionModuleOfEntity } from "@/relay/relays";
+import type { Row } from "@/relay/schema";
+import { getSettings } from "@/settings";
+import { Descs, GLOBAL_MODULE, GLOBAL_TABLES, type Skill } from "./descs";
+import { NewTasks } from "./newTasks";
+import { notificationText, shouldNotify } from "./notifyRules";
+import { lookUp, validName } from "./player";
+import { buildTasks, type Ability, type ClaimRows, type Member, type Station, type Task } from "./tasks";
+
+export const CLAIM_MODULE = regionModuleOfEntity(CLAIM_ID);
+
+const REGION_TABLES = [
+  "claim_state",
+  "claim_member_state",
+  "building_state",
+  "public_progressive_action_state",
+  "progressive_action_state",
+  "experience_state",
+  "inventory_state",
+];
+
+const ACTIVE_MS = 60_000;
+const PENDING_MS = 3 * 60_000;
+const TOOLBELT = 1;
+
+export type Lookup = "none" | "looking" | "found" | "missing" | "failed";
+
+export interface PlayerView {
+  lookup: Lookup;
+  name: string;
+  ability: Ability | null;
+}
+
+export interface Snapshot {
+  claimName: string;
+  info: FeedInfo;
+  /** The first answer is in and the stations are known. */
+  ready: boolean;
+  tasks: Task[];
+  newIds: Set<string>;
+  activeIds: Set<string>;
+  player: PlayerView;
+  /** Skills to pick for notifications: the professions, and any other skill a task needs. */
+  notifySkills: Skill[];
+}
+
+interface PlayerState {
+  lookup: Lookup;
+  name: string;
+  entityId?: string;
+  module?: string;
+}
+
+const rowsOf = (tables: Tables | undefined, name: string): Row[] => [...(tables?.get(name)?.values() ?? [])];
+
+class Store {
+  private listeners = new Set<() => void>();
+  private snap: Snapshot;
+  private descs: Descs;
+  private claimFeed: Feed;
+  private playerFeed: Feed | null = null;
+  private globalFeed: Feed | null = null;
+  private progressIds: string[] = [];
+  private wantedProgress: string[] = [];
+  private resubTimer: ReturnType<typeof setTimeout> | null = null;
+  private rebuildTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastProgress = new Map<string, number>();
+  private activeAt = new Map<string, number>();
+  private newTasks = new NewTasks();
+  private pending = new Map<string, number>();
+  private player: PlayerState = { lookup: "none", name: "" };
+  private playerToken = 0;
+
+  constructor() {
+    this.snap = {
+      claimName: CLAIM_NAME,
+      info: { status: "connecting", relay: "" },
+      ready: false,
+      tasks: [],
+      newIds: new Set(),
+      activeIds: new Set(),
+      player: { lookup: "none", name: "", ability: null },
+      notifySkills: [],
+    };
+    this.descs = new Descs(() => this.schedule());
+    this.claimFeed = new Feed(CLAIM_MODULE, REGION_TABLES, (e) => this.onFeed(e), () => this.schedule());
+    this.claimFeed.setQueries(this.claimQueries());
+    setInterval(() => this.schedule(), 15_000);
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = () => this.snap;
+
+  private playerQueries(): string[] {
+    const p = this.player.entityId;
+    if (!p) return [];
+    return [
+      `SELECT * FROM experience_state WHERE entity_id = ${p}`,
+      `SELECT * FROM inventory_state WHERE owner_entity_id = ${p} AND inventory_index = ${TOOLBELT}`,
+    ];
+  }
+
+  private claimQueries(): string[] {
+    return [
+      `SELECT * FROM claim_state WHERE entity_id = ${CLAIM_ID}`,
+      `SELECT * FROM claim_member_state WHERE claim_entity_id = ${CLAIM_ID}`,
+      `SELECT * FROM building_state WHERE claim_entity_id = ${CLAIM_ID}`,
+      "SELECT * FROM public_progressive_action_state",
+      ...this.progressIds.map((id) => `SELECT * FROM progressive_action_state WHERE entity_id = ${id}`),
+      ...(this.player.module === CLAIM_MODULE ? this.playerQueries() : []),
+    ];
+  }
+
+  private onFeed(_e: FeedEvent) {
+    this.schedule();
+  }
+
+  private schedule() {
+    if (this.rebuildTimer) return;
+    this.rebuildTimer = setTimeout(() => {
+      this.rebuildTimer = null;
+      this.rebuild();
+    }, 200);
+  }
+
+  /** Asks the claim's feed for the progress of exactly these crafts, a few seconds after the set last changed. */
+  private wantProgress(ids: string[]) {
+    const sorted = [...ids].sort();
+    if (sorted.join() === this.wantedProgress.join()) return;
+    this.wantedProgress = sorted;
+    if (this.resubTimer) clearTimeout(this.resubTimer);
+    this.resubTimer = setTimeout(
+      () => {
+        this.resubTimer = null;
+        this.progressIds = this.wantedProgress;
+        this.claimFeed.setQueries(this.claimQueries());
+      },
+      this.progressIds.length ? 1500 : 0,
+    );
+  }
+
+  private rebuild() {
+    const now = Date.now();
+    const t = this.claimFeed.tables;
+    const descs = this.descs;
+
+    const claim = rowsOf(t, "claim_state")[0];
+    const members = new Map<string, Member>();
+    for (const m of rowsOf(t, "claim_member_state")) {
+      members.set(String(m.player_entity_id), { name: String(m.user_name), storage: Boolean(m.inventory_permission) });
+    }
+
+    const buildingTypes = new Map<string, number>();
+    for (const b of rowsOf(t, "building_state")) buildingTypes.set(String(b.entity_id), Number(b.building_description_id));
+    descs.wantBuildings(new Set(buildingTypes.values()));
+    const stations = new Map<string, Station>();
+    let stationsKnown = buildingTypes.size > 0;
+    for (const [id, type] of buildingTypes) {
+      const st = descs.buildings.get(type);
+      if (st === undefined) stationsKnown = false;
+      else if (st) stations.set(id, st);
+    }
+    if (!stationsKnown && descs.settled && buildingTypes.size > 0) stationsKnown = true;
+
+    const publicCrafts = new Map<string, { buildingId: string; ownerId: string }>();
+    for (const p of rowsOf(t, "public_progressive_action_state")) {
+      const buildingId = String(p.building_entity_id);
+      if (stations.has(buildingId)) publicCrafts.set(String(p.entity_id), { buildingId, ownerId: String(p.owner_entity_id) });
+    }
+    if (stationsKnown) this.wantProgress([...publicCrafts.keys()]);
+
+    const progress = new Map<string, { recipeId: number; progress: number; craftCount: number; ownerId: string }>();
+    const recipes = new Set<number>();
+    const owners = new Set<string>();
+    for (const r of rowsOf(t, "progressive_action_state")) {
+      const id = String(r.entity_id);
+      if (!publicCrafts.has(id)) continue;
+      const value = Number(r.progress);
+      const before = this.lastProgress.get(id);
+      if (before !== undefined && before !== value) this.activeAt.set(id, now);
+      this.lastProgress.set(id, value);
+      progress.set(id, { recipeId: Number(r.recipe_id), progress: value, craftCount: Number(r.craft_count), ownerId: String(r.owner_entity_id) });
+      recipes.add(Number(r.recipe_id));
+      const owner = String(r.owner_entity_id);
+      if (!members.has(owner)) owners.add(owner);
+    }
+    descs.wantRecipes(recipes);
+    descs.wantNames(owners);
+
+    const fresh = stationsKnown && this.claimFeed.info.status === "live" ? this.newTasks.observe(publicCrafts.keys(), now) : [];
+    for (const id of fresh) this.pending.set(id, now);
+
+    const rows: ClaimRows = { members, stations, publicCrafts, progress };
+    const tasks = buildTasks(rows, descs);
+    const ability = this.ability();
+    this.notifyPending(tasks, ability, now);
+
+    const seenSkills = new Map<number, Skill>();
+    for (const s of descs.skills.values()) if (s.profession) seenSkills.set(s.id, s);
+    for (const task of tasks) {
+      const s = task.skillId === null ? undefined : descs.skills.get(task.skillId);
+      if (s) seenSkills.set(s.id, s);
+    }
+
+    this.snap = {
+      claimName: claim ? String(claim.name) : CLAIM_NAME,
+      info: this.claimFeed.info,
+      ready: stationsKnown && this.claimFeed.info.status !== "connecting",
+      tasks,
+      newIds: new Set(tasks.filter((x) => this.newTasks.isNew(x.id, now)).map((x) => x.id)),
+      activeIds: new Set(tasks.filter((x) => now - (this.activeAt.get(x.id) ?? 0) < ACTIVE_MS).map((x) => x.id)),
+      player: { lookup: this.player.lookup, name: this.player.name, ability },
+      notifySkills: [...seenSkills.values()].sort((a, b) => a.name.localeCompare(b.name)),
+    };
+    this.listeners.forEach((l) => l());
+  }
+
+  private notifyPending(tasks: Task[], ability: Ability | null, now: number) {
+    if (!this.pending.size) return;
+    const byId = new Map(tasks.map((x) => [x.id, x]));
+    const prefs = getSettings().notify;
+    let sound = false;
+    for (const [id, since] of this.pending) {
+      const task = byId.get(id);
+      if (task && task.owner !== null && task.item !== "…") {
+        this.pending.delete(id);
+        if (shouldNotify(task, prefs, ability)) {
+          const { title, body } = notificationText(task);
+          void showNotification(title, body, task.id);
+          sound = sound || prefs.sound;
+        }
+      } else if (now - since > PENDING_MS) {
+        this.pending.delete(id);
+      }
+    }
+    if (sound) chime();
+  }
+
+  private ability(): Ability | null {
+    const p = this.player.entityId;
+    if (!p || this.player.lookup !== "found" || !this.player.module) return null;
+    const tables = this.player.module === CLAIM_MODULE ? this.claimFeed.tables : this.playerFeed?.tables;
+    const exp = rowsOf(tables, "experience_state").find((r) => String(r.entity_id) === p);
+    if (!exp) return null;
+    const levels = new Map<number, number>();
+    for (const s of (exp.experience_stacks as { skill_id: number; quantity: number }[]) ?? []) {
+      levels.set(Number(s.skill_id), levelOf(Number(s.quantity)));
+    }
+    const items: number[] = [];
+    for (const inv of rowsOf(tables, "inventory_state")) {
+      if (String(inv.owner_entity_id) !== p || Number(inv.inventory_index) !== TOOLBELT) continue;
+      for (const pocket of (inv.pockets as { contents: { item_id: number } | null }[]) ?? []) {
+        if (pocket?.contents) items.push(Number(pocket.contents.item_id));
+      }
+    }
+    this.descs.wantTools(items);
+    const tools = new Map<number, number>();
+    for (const item of items) {
+      const tool = this.descs.tools.get(item);
+      if (tool) tools.set(tool.toolType, Math.max(tools.get(tool.toolType) ?? 0, tool.tier));
+    }
+    return { entityId: p, levels, tools };
+  }
+
+  /** Looks a character up by name and follows their skills and toolbelt; an empty name stops. */
+  setPlayerName(raw: string) {
+    const name = raw.trim();
+    if (name.toLowerCase() === this.player.name.toLowerCase() && this.player.lookup !== "failed") return;
+    const token = ++this.playerToken;
+    this.stopPlayer();
+    if (!name) {
+      this.player = { lookup: "none", name: "" };
+    } else if (!validName(name)) {
+      this.player = { lookup: "missing", name };
+    } else {
+      this.player = { lookup: "looking", name };
+      lookUp(name).then(
+        (found) => {
+          if (token !== this.playerToken) return;
+          if (!found) {
+            this.player = { lookup: "missing", name };
+          } else {
+            this.player = { lookup: "found", name: found.name, entityId: found.entityId };
+            this.globalFeed = new Feed(GLOBAL_MODULE, GLOBAL_TABLES, (e) => this.onRegion(e, token), () => undefined);
+            this.globalFeed.setQueries([`SELECT * FROM user_region_state WHERE identity = ${found.identity}`]);
+          }
+          this.schedule();
+        },
+        () => {
+          if (token !== this.playerToken) return;
+          this.player = { lookup: "failed", name };
+          this.schedule();
+        },
+      );
+    }
+    this.schedule();
+  }
+
+  private onRegion(e: FeedEvent, token: number) {
+    if (token !== this.playerToken) return;
+    const row = rowsOf(e.tables, "user_region_state")[0];
+    if (!row) return;
+    const module = `idc-${row.region_id}`;
+    if (module === this.player.module) return;
+    this.player = { ...this.player, module };
+    this.playerFeed?.close();
+    this.playerFeed = null;
+    if (module !== CLAIM_MODULE) {
+      this.playerFeed = new Feed(module, REGION_TABLES, () => this.schedule(), () => undefined);
+      this.playerFeed.setQueries(this.playerQueries());
+    }
+    this.claimFeed.setQueries(this.claimQueries());
+    this.schedule();
+  }
+
+  private stopPlayer() {
+    this.globalFeed?.close();
+    this.playerFeed?.close();
+    this.globalFeed = null;
+    this.playerFeed = null;
+    const wasHere = this.player.module === CLAIM_MODULE;
+    this.player = { lookup: "none", name: "" };
+    if (wasHere) this.claimFeed.setQueries(this.claimQueries());
+  }
+}
+
+let store: Store | null = null;
+
+export function getStore(): Store {
+  store ??= new Store();
+  return store;
+}

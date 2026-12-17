@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/nunito";
+
+@custom-variant dark (@media (prefers-color-scheme: dark));
+
+@theme inline {
+    --font-sans: "Nunito Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-heading: var(--font-sans);
+    --color-faint: var(--faint);
+    --color-track: var(--track);
+    --color-soft: var(--soft);
+    --color-shade: var(--shade);
+    --color-ok: var(--ok);
+    --color-ok-soft: var(--ok-soft);
+    --color-bad: var(--bad);
+    --color-bad-soft: var(--bad-soft);
+    --color-warn: var(--warn);
+    --color-warn-soft: var(--warn-soft);
+    --color-sun: var(--sun);
+    --color-sun-ink: var(--sun-ink);
+    --color-peach: var(--peach);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Flat and soft: a cream ground, white cards, pastel colours by profession. Contrast checked for text in both
+   schemes: body text, chips and buttons 4.5 or more, the faint labels 3.4 or more. */
+:root {
+    --radius: 0.75rem;
+    --background: #faf6ef;
+    --foreground: #2c2833;
+    --card: #ffffff;
+    --card-foreground: #2c2833;
+    --popover: #ffffff;
+    --popover-foreground: #2c2833;
+    --primary: #5865e0;
+    --primary-foreground: #ffffff;
+    --secondary: #f6f1e8;
+    --secondary-foreground: #2c2833;
+    --muted: #f6f1e8;
+    --muted-foreground: #776f80;
+    --accent: #eceefe;
+    --accent-foreground: #3f49bf;
+    --destructive: #bd2c49;
+    --border: #ebe4d8;
+    --input: #e4dccf;
+    --ring: #5865e0;
+    --faint: #8a8294;
+    --track: #f1ebe1;
+    --soft: #f6f1e8;
+    --shade: #ece4d6;
+    --ok: #1d7a4c;
+    --ok-soft: #e1f5e9;
+    --bad: #bd2c49;
+    --bad-soft: #ffe8ec;
+    --warn: #8a5708;
+    --warn-soft: #fff1d4;
+    --sun: #ffd34d;
+    --sun-ink: #5c4700;
+    --peach: #fff0de;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --background: #1b1922;
+        --foreground: #f2eff7;
+        --card: #25222d;
+        --card-foreground: #f2eff7;
+        --popover: #25222d;
+        --popover-foreground: #f2eff7;
+        --primary: #8e98ff;
+        --primary-foreground: #17151f;
+        --secondary: #2c2935;
+        --secondary-foreground: #f2eff7;
+        --muted: #2c2935;
+        --muted-foreground: #aaa3b6;
+        --accent: #2d3055;
+        --accent-foreground: #c5caff;
+        --destructive: #ff8b9c;
+        --border: #332f3c;
+        --input: #3d3847;
+        --ring: #8e98ff;
+        --faint: #8b8598;
+        --track: #332f3c;
+        --soft: #2c2935;
+        --shade: #15131a;
+        --ok: #69d49c;
+        --ok-soft: #1d3a2c;
+        --bad: #ff8b9c;
+        --bad-soft: #40232b;
+        --warn: #f0c068;
+        --warn-soft: #3d3220;
+        --sun: #ffd34d;
+        --sun-ink: #3d3000;
+        --peach: #3b2f24;
+    }
+}
+
+@layer base {
+    * {
+        @apply border-border outline-ring/50;
+    }
+    html {
+        @apply bg-background font-sans;
+        color-scheme: light dark;
+    }
+    body {
+        @apply min-h-screen bg-background text-foreground antialiased;
+        font-weight: 600;
+    }
+}
+
+@keyframes pulse-end {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+
+@layer components {
+    /* A bar that moved within the last minute: its end pulses slowly while someone swings. */
+    .bar-active::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 10px;
+        height: 100%;
+        border-radius: 999px;
+        background: inherit;
+        filter: brightness(1.15);
+        animation: pulse-end 1.6s ease-in-out infinite;
+    }
+
+    /* The list: one row a task on wide screens, a card on phones. */
+    .task-grid {
+        display: grid;
+        grid-template-columns: 54px minmax(0, 1.65fr) minmax(0, 0.95fr) minmax(0, 1.25fr) minmax(0, 1.05fr) 92px;
+        gap: 18px;
+        align-items: center;
+    }
+
+    @media (max-width: 639px) {
+        .task-grid.task-row {
+            grid-template-columns: 54px minmax(0, 1fr) auto;
+            grid-template-areas:
+                "icon what xp"
+                "who who who"
+                "prog prog prog"
+                "needs needs needs";
+            gap: 10px 12px;
+        }
+        .task-row > .area-icon { grid-area: icon; }
+        .task-row > .area-what { grid-area: what; }
+        .task-row > .area-who { grid-area: who; }
+        .task-row > .area-prog { grid-area: prog; }
+        .task-row > .area-needs { grid-area: needs; }
+        .task-row > .area-xp { grid-area: xp; }
+    }
+
+    .no-scrollbar {
+        scrollbar-width: none;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+        display: none;
+    }
+}
