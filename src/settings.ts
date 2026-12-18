@@ -3,6 +3,7 @@
 import { useSyncExternalStore } from "react";
 import { DEFAULT_PREFS, type NotifyPrefs } from "./data/notifyRules";
 import type { Sort, View } from "./data/tasks";
+import type { Theme } from "./theme";
 
 export interface Settings {
   view: View;
@@ -11,10 +12,21 @@ export interface Settings {
   skillId: number | null;
   sort: Sort;
   notify: NotifyPrefs;
+  // null follows the system's colours.
+  theme: Theme | null;
 }
 
+// index.html reads `theme` from this key too, before the first paint.
 const KEY = "settings:v1";
-const DEFAULTS: Settings = { view: "members", name: "", canHelpOnly: false, skillId: null, sort: "xp", notify: DEFAULT_PREFS };
+const DEFAULTS: Settings = {
+  view: "members",
+  name: "",
+  canHelpOnly: false,
+  skillId: null,
+  sort: "xp",
+  notify: DEFAULT_PREFS,
+  theme: null,
+};
 
 function load(): Settings {
   try {

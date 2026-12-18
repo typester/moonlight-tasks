@@ -1,6 +1,8 @@
+import { MoonIcon, SunIcon } from "lucide-react";
 import type { FeedInfo } from "@/relay/feed";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/theme";
 import { NotificationsButton } from "./Notifications";
 import type { Skill } from "@/data/descs";
 
@@ -51,6 +53,30 @@ function LiveBadge({ info }: { info: FeedInfo }) {
   );
 }
 
+// The icon shows the colours in use; the label says what a click does.
+function ThemeButton() {
+  const [theme, toggle] = useTheme();
+  const label = theme === "dark" ? "Switch to light" : "Switch to dark";
+  const Icon = theme === "dark" ? MoonIcon : SunIcon;
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={label}
+            onClick={toggle}
+            className="grid size-9 place-items-center rounded-xl border-[1.5px] border-border bg-card text-muted-foreground transition-colors hover:text-foreground"
+          />
+        }
+      >
+        <Icon className="size-[17px]" strokeWidth={2.2} />
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function Header({ claimName, info, skills }: { claimName: string; info: FeedInfo; skills: Skill[] }) {
   return (
     <header className="sticky top-0 z-10 border-b-[1.5px] border-border bg-background">
@@ -66,6 +92,7 @@ export function Header({ claimName, info, skills }: { claimName: string; info: F
         </div>
         <div className="flex items-center gap-2.5">
           <LiveBadge info={info} />
+          <ThemeButton />
           <NotificationsButton skills={skills} />
         </div>
       </div>

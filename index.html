@@ -4,8 +4,21 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="description" content="Open tasks at Moonlight Harbor's stations, live: whose they are, and which you can help with." />
-    <meta name="theme-color" content="#faf6ef" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1b1922" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#faf6ef" />
+    <script>
+      // The visitor's colours (src/theme.ts), or the system's, set before the first paint.
+      (function () {
+        var theme;
+        try {
+          theme = (JSON.parse(localStorage.getItem("settings:v1") || "null") || {}).theme;
+        } catch (e) {}
+        if (theme !== "light" && theme !== "dark") {
+          theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.dataset.theme = theme;
+        if (theme === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#1b1922");
+      })();
+    </script>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon-192.png" />
     <title>Open tasks · Moonlight Harbor</title>
