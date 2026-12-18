@@ -1,31 +1,14 @@
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Controls } from "@/components/Controls";
 import { Header } from "@/components/Header";
+import { SkillChips } from "@/components/SkillChips";
 import { TaskRow, TaskRowSkeleton } from "@/components/TaskRow";
 import { useSnapshot } from "@/data/useSnapshot";
 import { bySkill, scoped, skillCounts, sortTasks } from "@/data/tasks";
 import { short } from "@/format";
 import { useIconsLoaded } from "@/icons";
-import { updateSettings, useSettings } from "@/settings";
-import { skillColor } from "@/skillColors";
+import { useSettings } from "@/settings";
 import { cn } from "@/lib/utils";
-import type { ReactNode } from "react";
-
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cn(
-        "flex h-8 flex-none items-center gap-[7px] rounded-full border-[1.5px] px-[13px] text-[13px] font-extrabold transition-colors",
-        on ? "border-primary bg-accent text-accent-foreground" : "border-border bg-card text-muted-foreground hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
-}
 
 function Stat({ value, label, className }: { value: string | null; label: string; className: string }) {
   return (
@@ -89,29 +72,7 @@ export function App() {
 
         <Controls player={snap.player} counts={counts} />
 
-        <div className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pt-3.5 pb-1 sm:mx-0 sm:px-0">
-          {!snap.ready ? (
-            [56, 104, 96, 88, 112].map((w, i) => (
-              <span key={i} className="h-8 flex-none animate-pulse rounded-full border-[1.5px] border-border bg-card" style={{ width: w }} />
-            ))
-          ) : (
-            <>
-              <Chip on={s.skillId === null} onClick={() => updateSettings({ skillId: null })}>
-                All <span className="text-xs tabular-nums opacity-80">{inScope.length}</span>
-              </Chip>
-              {chips.map((c) => (
-                <Chip
-                  key={c.skillId}
-                  on={s.skillId === c.skillId}
-                  onClick={() => updateSettings({ skillId: s.skillId === c.skillId ? null : c.skillId })}
-                >
-                  <i className="size-2 rounded-full" style={{ background: skillColor(c.skill) }} />
-                  {c.skill} <span className="text-xs tabular-nums opacity-80">{c.count}</span>
-                </Chip>
-              ))}
-            </>
-          )}
-        </div>
+        <SkillChips ready={snap.ready} total={inScope.length} chips={chips} selected={s.skillId} />
 
         <div className="task-grid hidden px-5 pt-[18px] pb-2 text-[11.5px] font-black tracking-[0.06em] text-faint uppercase sm:grid">
           <span />

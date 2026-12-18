@@ -140,6 +140,18 @@
     50% { opacity: 0.45; }
 }
 
+/* Registered so that a chip row's fades ease in and out. */
+@property --fade-l {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+@property --fade-r {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+
 @layer components {
     /* A bar that moved within the last minute: its end pulses slowly while someone swings. */
     .bar-active::after {
@@ -186,5 +198,21 @@
     }
     .no-scrollbar::-webkit-scrollbar {
         display: none;
+    }
+
+    /* The professions on phones: one row to swipe, faded at an edge where more continue (wide screens wrap them). */
+    @media (max-width: 639px) {
+        .chip-row {
+            --fade-l: 0px;
+            --fade-r: 0px;
+            mask-image: linear-gradient(to right, transparent, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent);
+            transition: --fade-l 0.15s, --fade-r 0.15s;
+        }
+        .chip-row[data-more-left] {
+            --fade-l: 36px;
+        }
+        .chip-row[data-more-right] {
+            --fade-r: 36px;
+        }
     }
 }
