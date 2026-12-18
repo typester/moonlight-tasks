@@ -3,7 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/nunito";
 
-@custom-variant dark (@media (prefers-color-scheme: dark));
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @theme inline {
     --font-sans: "Nunito Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -49,8 +49,10 @@
 }
 
 /* Flat and soft: a cream ground, white cards, pastel colours by profession. Contrast checked for text in both
-   schemes: body text, chips and buttons 4.5 or more, the faint labels 3.4 or more. */
+   schemes: body text, chips and buttons 4.5 or more, the faint labels 3.4 or more. The scheme is <html>'s
+   data-theme, the visitor's choice or the system's (src/theme.ts). */
 :root {
+    color-scheme: light;
     --radius: 0.75rem;
     --background: #faf6ef;
     --foreground: #2c2833;
@@ -85,40 +87,39 @@
     --peach: #fff0de;
 }
 
-@media (prefers-color-scheme: dark) {
-    :root {
-        --background: #1b1922;
-        --foreground: #f2eff7;
-        --card: #25222d;
-        --card-foreground: #f2eff7;
-        --popover: #25222d;
-        --popover-foreground: #f2eff7;
-        --primary: #8e98ff;
-        --primary-foreground: #17151f;
-        --secondary: #2c2935;
-        --secondary-foreground: #f2eff7;
-        --muted: #2c2935;
-        --muted-foreground: #aaa3b6;
-        --accent: #2d3055;
-        --accent-foreground: #c5caff;
-        --destructive: #ff8b9c;
-        --border: #332f3c;
-        --input: #3d3847;
-        --ring: #8e98ff;
-        --faint: #8b8598;
-        --track: #332f3c;
-        --soft: #2c2935;
-        --shade: #15131a;
-        --ok: #69d49c;
-        --ok-soft: #1d3a2c;
-        --bad: #ff8b9c;
-        --bad-soft: #40232b;
-        --warn: #f0c068;
-        --warn-soft: #3d3220;
-        --sun: #ffd34d;
-        --sun-ink: #3d3000;
-        --peach: #3b2f24;
-    }
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --background: #1b1922;
+    --foreground: #f2eff7;
+    --card: #25222d;
+    --card-foreground: #f2eff7;
+    --popover: #25222d;
+    --popover-foreground: #f2eff7;
+    --primary: #8e98ff;
+    --primary-foreground: #17151f;
+    --secondary: #2c2935;
+    --secondary-foreground: #f2eff7;
+    --muted: #2c2935;
+    --muted-foreground: #aaa3b6;
+    --accent: #2d3055;
+    --accent-foreground: #c5caff;
+    --destructive: #ff8b9c;
+    --border: #332f3c;
+    --input: #3d3847;
+    --ring: #8e98ff;
+    --faint: #8b8598;
+    --track: #332f3c;
+    --soft: #2c2935;
+    --shade: #15131a;
+    --ok: #69d49c;
+    --ok-soft: #1d3a2c;
+    --bad: #ff8b9c;
+    --bad-soft: #40232b;
+    --warn: #f0c068;
+    --warn-soft: #3d3220;
+    --sun: #ffd34d;
+    --sun-ink: #3d3000;
+    --peach: #3b2f24;
 }
 
 @layer base {
@@ -127,7 +128,6 @@
     }
     html {
         @apply bg-background font-sans;
-        color-scheme: light dark;
     }
     body {
         @apply min-h-screen bg-background text-foreground antialiased;
