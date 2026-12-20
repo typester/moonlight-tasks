@@ -175,7 +175,18 @@
         align-items: center;
     }
 
+    /* Details: a line under the row, placed after every other cell, so a row without one keeps its height. */
+    .task-grid.task-row {
+        row-gap: 6px;
+    }
+    .task-row > .area-details {
+        grid-column: 2 / -1;
+    }
+
     @media (max-width: 639px) {
+        .task-row > .area-details {
+            grid-column: 1 / -1;
+        }
         .task-grid.task-row {
             grid-template-columns: 54px minmax(0, 1fr) auto;
             grid-template-areas:

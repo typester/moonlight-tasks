@@ -23,6 +23,23 @@ export function count(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+/** Time left, roughly: <1m, ~26m, ~1h 47m, ~1d 13h. */
+export function timeLeft(seconds: number): string {
+  if (seconds < 60) return "<1m";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `~${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `~${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
+  return `~${Math.floor(hours / 24)}d ${hours % 24}h`;
+}
+
+/** When something at `at` (ms) happens, in the visitor's own clock: "3:12 PM", or "Tue 3:12 PM" on another day. */
+export function clockAt(at: number, now: number): string {
+  const when = new Date(at);
+  const sameDay = when.toDateString() === new Date(now).toDateString();
+  return when.toLocaleString([], sameDay ? { hour: "numeric", minute: "2-digit" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
 /** "50k", "1.5M", "50000" or nothing. */
 export function parseXp(text: string): number | null {
   const m = /^\s*([\d.,]+)\s*([kKmM]?)\s*$/.exec(text);

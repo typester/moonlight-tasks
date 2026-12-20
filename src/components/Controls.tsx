@@ -118,6 +118,21 @@ export function Controls({ player, counts }: { player: PlayerView; counts: Count
         />
         Only what I can help
       </label>
+      <Tooltip>
+        <TooltipTrigger render={<span className="flex" />}>
+          <label className="flex items-center gap-[9px] text-[13px] font-extrabold text-foreground">
+            <Switch
+              checked={s.details}
+              onCheckedChange={(v) => {
+                updateSettings({ details: v });
+                getStore().setDetails(v);
+              }}
+            />
+            Details
+          </label>
+        </TooltipTrigger>
+        <TooltipContent>Who is working on each task, and when it should be done at their pace</TooltipContent>
+      </Tooltip>
       <div className="ml-auto flex items-center gap-2 text-[13px] font-bold text-muted-foreground">
         <span className="hidden sm:inline">Sort</span>
         <Select

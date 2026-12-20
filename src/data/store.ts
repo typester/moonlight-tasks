@@ -4,11 +4,14 @@
 // The claim's region (idc-14 for Moonlight Harbor) is read live: the claim, its members and buildings, the whole
 // region's public crafts (filtered here to the claim's stations: a join filtered on the claim is slow on bitcraftsync
 // and streams no change on bitjita), and the progress of each public craft at those stations by its entity id.
+// With Details on and the page in sight, the same feed also streams every player's actions in the chunks holding the
+// claim's stations, which says who swings each public craft (workers.ts); about three times the messages.
 
 import { CLAIM_ID, CLAIM_NAME } from "@/config";
 import { levelOf } from "@/levels";
 import { chime, showNotification } from "@/notify";
 import { Feed, type FeedEvent, type FeedInfo } from "@/relay/feed";
+import { query } from "@/relay/oneshot";
 import type { Tables } from "@/relay/protocol";
 import { regionModuleOfEntity } from "@/relay/relays";
 import type { Row } from "@/relay/schema";
@@ -17,8 +20,10 @@ import { Descs, GLOBAL_MODULE, GLOBAL_TABLES, type Skill } from "./descs";
 import { initialLoadDone, LOAD_GIVE_UP_MS } from "./loading";
 import { NewTasks } from "./newTasks";
 import { notificationText, shouldNotify } from "./notifyRules";
+import { Pace } from "./pace";
 import { lookUp, validName } from "./player";
 import { buildTasks, type Ability, type ClaimRows, type Member, type Station, type Task } from "./tasks";
+import { Workers } from "./workers";
 
 export const CLAIM_MODULE = regionModuleOfEntity(CLAIM_ID);
 
@@ -28,6 +33,8 @@ const REGION_TABLES = [
   "building_state",
   "public_progressive_action_state",
   "progressive_action_state",
+  "player_action_state",
+  "location_state",
   "experience_state",
   "inventory_state",
 ];
@@ -35,6 +42,7 @@ const REGION_TABLES = [
 const ACTIVE_MS = 60_000;
 const PENDING_MS = 3 * 60_000;
 const TOOLBELT = 1;
+const CHUNKS_RETRY_MS = 30_000;
 
 export type Lookup = "none" | "looking" | "found" | "missing" | "failed";
 
@@ -55,6 +63,16 @@ export interface Snapshot {
   player: PlayerView;
   /** Skills to pick for notifications: the professions, and any other skill a task needs. */
   notifySkills: Skill[];
+  /** With Details on: who is working on a task and its time left, for the tasks with either. */
+  work: Map<string, Work>;
+}
+
+export interface Work {
+  /** Names in the order they started on it; "…" while a name is being read. */
+  names: string[];
+  secondsLeft: number | null;
+  /** When it should be done at this pace (ms), with secondsLeft. */
+  doneAt: number | null;
 }
 
 interface PlayerState {
@@ -85,6 +103,15 @@ class Store {
   private loaded = false;
   private firstAnswerAt: number | null = null;
   private playerToken = 0;
+  private details = getSettings().details;
+  private visible = typeof document === "undefined" || document.visibilityState !== "hidden";
+  private workers = new Workers();
+  private pace = new Pace();
+  /** The claim's stations, and the chunks they stand in, once read for them. */
+  private stationKey = "";
+  private chunks: { key: string; list: string[] } | null = null;
+  private chunksReading = false;
+  private chunksFailedAt = 0;
 
   constructor() {
     this.snap = {
@@ -96,11 +123,56 @@ class Store {
       activeIds: new Set(),
       player: { lookup: "none", name: "", ability: null },
       notifySkills: [],
+      work: new Map(),
     };
     this.descs = new Descs(() => this.schedule());
     this.claimFeed = new Feed(CLAIM_MODULE, REGION_TABLES, (e) => this.onFeed(e), () => this.schedule());
     this.claimFeed.setQueries(this.claimQueries());
     setInterval(() => this.schedule(), 15_000);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", () => {
+        const visible = document.visibilityState !== "hidden";
+        if (visible === this.visible) return;
+        this.visible = visible;
+        if (!visible) this.workers.clear();
+        this.claimFeed.setQueries(this.claimQueries());
+        this.schedule();
+      });
+    }
+  }
+
+  /** Details on or off: the players' actions are read only while on and the page is in sight. */
+  setDetails(on: boolean) {
+    if (on === this.details) return;
+    this.details = on;
+    this.workers.clear();
+    this.claimFeed.setQueries(this.claimQueries());
+    this.schedule();
+  }
+
+  /** A change of stations keeps the chunks read before until their new ones are read. */
+  private watchingWork(): boolean {
+    return this.details && this.visible && !!this.chunks?.list.length;
+  }
+
+  /** Reads which chunks the claim's stations stand in, once for each set of stations. */
+  private readChunks(stationIds: string[]) {
+    if (this.chunksReading || this.chunks?.key === this.stationKey || Date.now() - this.chunksFailedAt < CHUNKS_RETRY_MS) return;
+    const key = this.stationKey;
+    this.chunksReading = true;
+    query(CLAIM_MODULE, REGION_TABLES, stationIds.map((id) => `SELECT * FROM location_state WHERE entity_id = ${id}`)).then(
+      (rows) => {
+        this.chunksReading = false;
+        const list = [...new Set((rows.get("location_state") ?? []).map((r) => String(r.chunk_index)))].filter((c) => /^\d+$/.test(c) && c !== "0").sort();
+        this.chunks = { key, list };
+        this.claimFeed.setQueries(this.claimQueries());
+        this.schedule();
+      },
+      () => {
+        this.chunksReading = false;
+        this.chunksFailedAt = Date.now();
+      },
+    );
   }
 
   subscribe = (listener: () => void) => {
@@ -127,6 +199,7 @@ class Store {
       "SELECT * FROM public_progressive_action_state",
       ...this.progressIds.map((id) => `SELECT * FROM progressive_action_state WHERE entity_id = ${id}`),
       ...(this.player.module === CLAIM_MODULE ? this.playerQueries() : []),
+      ...(this.watchingWork() ? this.chunks!.list.map((c) => `SELECT * FROM player_action_state WHERE chunk_index = ${c}`) : []),
     ];
   }
 
@@ -135,7 +208,21 @@ class Store {
       this.firstAnswerAt = Date.now();
       setTimeout(() => this.schedule(), LOAD_GIVE_UP_MS + 50);
     }
+    // Not while the actions are not wanted: rows sent before the relay took the subscription without them would
+    // bring back players the switch or a hidden page just cleared.
+    if (!e.initial && this.watchingWork()) this.observeWork(e.inserts);
     this.schedule();
+  }
+
+  /** A transaction's swing: the public craft rows and Craft actions it inserted (workers.ts). */
+  private observeWork(inserts: Map<string, Row[]>) {
+    const actions = (inserts.get("player_action_state") ?? [])
+      .filter((r) => String(r.action_type).toLowerCase() === "craft")
+      .map((r) => ({ playerId: String(r.entity_id), target: r.target == null ? null : String(r.target) }));
+    if (!actions.length) return;
+    const crafts = new Map<string, string>();
+    for (const r of inserts.get("progressive_action_state") ?? []) crafts.set(String(r.entity_id), String(r.building_entity_id));
+    this.workers.observe({ crafts: [...crafts].map(([id, buildingId]) => ({ id, buildingId })), actions }, Date.now());
   }
 
   private schedule() {
@@ -184,6 +271,11 @@ class Store {
       else if (st) stations.set(id, st);
     }
     if (!stationsKnown && descs.settled && buildingTypes.size > 0) stationsKnown = true;
+    if (stationsKnown && stations.size) {
+      const stationIds = [...stations.keys()].sort();
+      this.stationKey = stationIds.join();
+      if (this.details && this.chunks?.key !== this.stationKey) this.readChunks(stationIds);
+    }
 
     const publicCrafts = new Map<string, { buildingId: string; ownerId: string }>();
     for (const p of rowsOf(t, "public_progressive_action_state")) {
@@ -202,6 +294,7 @@ class Store {
       const before = this.lastProgress.get(id);
       if (before !== undefined && before !== value) this.activeAt.set(id, now);
       this.lastProgress.set(id, value);
+      this.pace.note(id, value, now);
       progress.set(id, { recipeId: Number(r.recipe_id), progress: value, craftCount: Number(r.craft_count), ownerId: String(r.owner_entity_id) });
       recipes.add(Number(r.recipe_id));
       const owner = String(r.owner_entity_id);
@@ -236,6 +329,9 @@ class Store {
       if (s) seenSkills.set(s.id, s);
     }
 
+    if (stationsKnown) this.pace.keep(new Set(publicCrafts.keys()));
+    const work = this.details ? this.workOf(tasks, members, now) : new Map<string, Work>();
+
     this.snap = {
       claimName: claim ? String(claim.name) : CLAIM_NAME,
       info: this.claimFeed.info,
@@ -245,8 +341,30 @@ class Store {
       activeIds: new Set(tasks.filter((x) => now - (this.activeAt.get(x.id) ?? 0) < ACTIVE_MS).map((x) => x.id)),
       player: { lookup: this.player.lookup, name: this.player.name, ability },
       notifySkills: [...seenSkills.values()].sort((a, b) => a.name.localeCompare(b.name)),
+      work,
     };
     this.listeners.forEach((l) => l());
+  }
+
+  /** Who is on each task and its time left at the pace of the last two minutes, while its bar pulses. */
+  private workOf(tasks: Task[], members: Map<string, Member>, now: number): Map<string, Work> {
+    const byCraft = this.workers.byCraft(now);
+    const unknown: string[] = [];
+    const out = new Map<string, Work>();
+    for (const task of tasks) {
+      const names = (byCraft.get(task.id) ?? []).map((id) => {
+        const name = members.get(id)?.name ?? this.descs.names.get(id);
+        if (name === undefined) unknown.push(id);
+        return name ?? "…";
+      });
+      const active = now - (this.activeAt.get(task.id) ?? 0) < ACTIVE_MS;
+      const secondsLeft = active ? this.pace.secondsLeft(task.id, task.total - task.progress, now) : null;
+      if (names.length || secondsLeft !== null) {
+        out.set(task.id, { names, secondsLeft, doneAt: secondsLeft === null ? null : now + secondsLeft * 1000 });
+      }
+    }
+    if (unknown.length) this.descs.wantNames(unknown);
+    return out;
   }
 
   private notifyPending(tasks: Task[], ability: Ability | null, now: number) {
