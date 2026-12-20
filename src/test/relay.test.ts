@@ -83,9 +83,23 @@ describe("messages", () => {
     );
     expect(update.kind).toBe("transaction");
     if (update.kind !== "transaction") return;
-    expect(applyTransaction(tables, update.tables, shapes)).toEqual(new Set(["thing_state"]));
+    const applied = applyTransaction(tables, update.tables, shapes);
+    expect(applied.touched).toEqual(new Set(["thing_state"]));
+    expect(applied.inserts.get("thing_state")?.map((r) => r.name)).toEqual(["New"]);
     expect(tables.get("thing_state")?.size).toBe(1);
     expect(tables.get("thing_state")?.get(ID)?.name).toBe("New");
+  });
+
+  it("names no inserted rows for a transaction that only deletes", () => {
+    const tables = tablesFromInitial([{ table: "thing_state", inserts: [parseLossless(JSON.parse(bitjitaRow(ID, "Old")))], deletes: [] }], shapes);
+    const update = parseMessage(
+      `{"TransactionUpdate":{"status":{"Committed":{"tables":[{"table_id":1,"table_name":"thing_state","num_rows":0,"updates":[{"deletes":[${bitjitaRow(ID, "Old")}],"inserts":[]}]}]}}}}`,
+    );
+    if (update.kind !== "transaction") throw new Error(update.kind);
+    const applied = applyTransaction(tables, update.tables, shapes);
+    expect(applied.touched).toEqual(new Set(["thing_state"]));
+    expect(applied.inserts.size).toBe(0);
+    expect(tables.get("thing_state")?.size).toBe(0);
   });
 
   it("reads a refused subscription", () => {

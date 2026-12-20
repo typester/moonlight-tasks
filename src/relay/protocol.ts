@@ -68,17 +68,26 @@ export function tablesFromInitial(updates: TableUpdate[], shapes: Record<string,
   return out;
 }
 
-/** Applies a transaction to the held tables; returns the names of the tables it touched. */
-export function applyTransaction(tables: Tables, updates: TableUpdate[], shapes: Record<string, TableShape>): Set<string> {
+export interface Applied {
+  touched: Set<string>;
+  /** The rows the transaction inserted, by table. One transaction is one reducer call: a swing's rows come together. */
+  inserts: Map<string, Row[]>;
+}
+
+/** Applies a transaction to the held tables; returns the tables it touched and the rows it inserted. */
+export function applyTransaction(tables: Tables, updates: TableUpdate[], shapes: Record<string, TableShape>): Applied {
   const touched = new Set<string>();
+  const inserts = new Map<string, Row[]>();
   for (const u of updates) {
     const shape = shapes[u.table];
     if (!shape) continue;
     const rows = tables.get(u.table) ?? new Map();
     for (const row of decodeRows(shape, u.deletes)) rows.delete(keyOf(shape, row));
-    for (const row of decodeRows(shape, u.inserts)) rows.set(keyOf(shape, row), row);
+    const inserted = decodeRows(shape, u.inserts);
+    for (const row of inserted) rows.set(keyOf(shape, row), row);
+    if (inserted.length) inserts.set(u.table, [...(inserts.get(u.table) ?? []), ...inserted]);
     tables.set(u.table, rows);
     touched.add(u.table);
   }
-  return touched;
+  return { touched, inserts };
 }

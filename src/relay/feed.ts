@@ -5,7 +5,7 @@
 
 import { applyTransaction, parseMessage, subscribeMessage, tablesFromInitial, type Tables } from "./protocol";
 import { PROTOCOL, RELAYS, subscribeUrl } from "./relays";
-import { shapesFor, type TableShape } from "./schema";
+import { shapesFor, type Row, type TableShape } from "./schema";
 
 export type FeedStatus = "connecting" | "live" | "reconnecting" | "offline";
 
@@ -19,6 +19,8 @@ export interface FeedEvent {
   initial: boolean;
   touched: Set<string>;
   tables: Tables;
+  /** A transaction's inserted rows by table (empty for a first answer). */
+  inserts: Map<string, Row[]>;
 }
 
 const INITIAL_TIMEOUT_MS = 30_000;
@@ -142,11 +144,11 @@ export class Feed {
       this.failures = 0;
       this.backoff = 1000;
       this.setStatus("live");
-      this.onEvent({ initial: true, touched: new Set(this.tables.keys()), tables: this.tables });
+      this.onEvent({ initial: true, touched: new Set(this.tables.keys()), tables: this.tables, inserts: new Map() });
     } else if (msg.kind === "transaction") {
       if (!this.live) return;
-      const touched = applyTransaction(this.tables, msg.tables, this.shapes);
-      if (touched.size) this.onEvent({ initial: false, touched, tables: this.tables });
+      const { touched, inserts } = applyTransaction(this.tables, msg.tables, this.shapes);
+      if (touched.size) this.onEvent({ initial: false, touched, tables: this.tables, inserts });
     } else if (msg.kind === "error") {
       this.abandon();
     }

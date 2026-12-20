@@ -14,6 +14,8 @@ export interface Settings {
   notify: NotifyPrefs;
   // null follows the system's colours.
   theme: Theme | null;
+  // Who is working on each task and its time left; reads every player's actions at the claim's stations while on.
+  details: boolean;
 }
 
 // index.html reads `theme` from this key too, before the first paint.
@@ -26,6 +28,7 @@ const DEFAULTS: Settings = {
   sort: "xp",
   notify: DEFAULT_PREFS,
   theme: null,
+  details: false,
 };
 
 function load(): Settings {

@@ -1,7 +1,9 @@
-import { Check } from "lucide-react";
+import { Check, Timer, Users } from "lucide-react";
 import { useState } from "react";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import type { Work } from "@/data/store";
 import { helpOf, type Ability, type Task } from "@/data/tasks";
-import { count, effort, short } from "@/format";
+import { clockAt, count, effort, short, timeLeft } from "@/format";
 import { iconUrl } from "@/icons";
 import { skillColor } from "@/skillColors";
 import { cn } from "@/lib/utils";
@@ -12,6 +14,50 @@ interface Props {
   ability: Ability | null;
   isNew: boolean;
   active: boolean;
+  /** With Details on: who is working on it and its time left. */
+  work?: Work;
+}
+
+/** A name marked as the owner column marks an owner: members plain, the others in its colours and words. */
+function Person({ name, membership }: Work["people"][number]) {
+  const className = cn(
+    "inline-block rounded-full px-[9px] py-px text-[11.5px] font-extrabold",
+    membership === "member" && "bg-soft text-foreground",
+    membership === "claim" && "bg-warn-soft text-warn",
+    membership === "visitor" && "bg-bad-soft text-bad",
+  );
+  if (membership === "member") return <span className={className}>{name}</span>;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className={className} />}>{name}</TooltipTrigger>
+      <TooltipContent>{membership === "visitor" ? "Not a member" : "No storage access"}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function WorkLine({ work }: { work: Work }) {
+  return (
+    <div className="area-details flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] font-bold text-muted-foreground">
+      {work.people.length ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+          <Users className="size-[14px] shrink-0" strokeWidth={2.4} />
+          {work.people.map((p, i) => (
+            <Person key={`${i}:${p.name}`} name={p.name} membership={p.membership} />
+          ))}
+        </span>
+      ) : null}
+      {work.people.length && work.secondsLeft !== null ? <span className="text-faint">·</span> : null}
+      {work.secondsLeft !== null && work.doneAt !== null ? (
+        <Tooltip>
+          <TooltipTrigger render={<span className="flex items-center gap-1.5 tabular-nums" />}>
+            <Timer className="size-[14px] shrink-0" strokeWidth={2.4} />
+            {timeLeft(work.secondsLeft)} left
+          </TooltipTrigger>
+          <TooltipContent>Done around {clockAt(work.doneAt, Date.now())} at this pace</TooltipContent>
+        </Tooltip>
+      ) : null}
+    </div>
+  );
 }
 
 function ItemIcon({ task }: { task: Task }) {
@@ -58,7 +104,7 @@ function Need({ ok, text, you }: { ok: boolean | null; text: string; you?: strin
   );
 }
 
-export function TaskRow({ task, everyone, ability, isNew, active }: Props) {
+export function TaskRow({ task, everyone, ability, isNew, active, work }: Props) {
   const help = ability ? helpOf(task, ability) : null;
   const pct = Math.floor((task.progress / task.total) * 100);
   const dim = everyone && task.membership !== "member";
@@ -145,6 +191,8 @@ export function TaskRow({ task, everyone, ability, isNew, active }: Props) {
         <b className="block text-[17px] font-black tabular-nums sm:text-[19px]">{short(task.xpLeft)}</b>
         <span className="text-[11.5px] font-bold text-faint">XP left</span>
       </div>
+
+      {work ? <WorkLine work={work} /> : null}
     </div>
   );
 }

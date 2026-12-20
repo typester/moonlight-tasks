@@ -100,6 +100,7 @@ export function App() {
                 ability={ability}
                 isNew={snap.newIds.has(t.id)}
                 active={snap.activeIds.has(t.id)}
+                work={s.details ? snap.work.get(t.id) : undefined}
               />
             ))
           ) : (
