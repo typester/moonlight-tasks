@@ -22,7 +22,7 @@ import { NewTasks } from "./newTasks";
 import { notificationText, shouldNotify } from "./notifyRules";
 import { Pace } from "./pace";
 import { lookUp, validName } from "./player";
-import { buildTasks, type Ability, type ClaimRows, type Member, type Station, type Task } from "./tasks";
+import { buildTasks, membershipOf, type Ability, type ClaimRows, type Member, type Membership, type Station, type Task } from "./tasks";
 import { Workers } from "./workers";
 
 export const CLAIM_MODULE = regionModuleOfEntity(CLAIM_ID);
@@ -68,8 +68,8 @@ export interface Snapshot {
 }
 
 export interface Work {
-  /** Names in the order they started on it; "…" while a name is being read. */
-  names: string[];
+  /** In the order they started on it; the name "…" while it is being read. Membership as for an owner. */
+  people: { name: string; membership: Membership }[];
   secondsLeft: number | null;
   /** When it should be done at this pace (ms), with secondsLeft. */
   doneAt: number | null;
@@ -352,15 +352,15 @@ class Store {
     const unknown: string[] = [];
     const out = new Map<string, Work>();
     for (const task of tasks) {
-      const names = (byCraft.get(task.id) ?? []).map((id) => {
+      const people = (byCraft.get(task.id) ?? []).map((id) => {
         const name = members.get(id)?.name ?? this.descs.names.get(id);
         if (name === undefined) unknown.push(id);
-        return name ?? "…";
+        return { name: name ?? "…", membership: membershipOf(id, members) };
       });
       const active = now - (this.activeAt.get(task.id) ?? 0) < ACTIVE_MS;
       const secondsLeft = active ? this.pace.secondsLeft(task.id, task.total - task.progress, now) : null;
-      if (names.length || secondsLeft !== null) {
-        out.set(task.id, { names, secondsLeft, doneAt: secondsLeft === null ? null : now + secondsLeft * 1000 });
+      if (people.length || secondsLeft !== null) {
+        out.set(task.id, { people, secondsLeft, doneAt: secondsLeft === null ? null : now + secondsLeft * 1000 });
       }
     }
     if (unknown.length) this.descs.wantNames(unknown);

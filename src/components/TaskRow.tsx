@@ -18,16 +18,35 @@ interface Props {
   work?: Work;
 }
 
+/** A name marked as the owner column marks an owner: members plain, the others in its colours and words. */
+function Person({ name, membership }: Work["people"][number]) {
+  const className = cn(
+    "inline-block rounded-full px-[9px] py-px text-[11.5px] font-extrabold",
+    membership === "member" && "bg-soft text-foreground",
+    membership === "claim" && "bg-warn-soft text-warn",
+    membership === "visitor" && "bg-bad-soft text-bad",
+  );
+  if (membership === "member") return <span className={className}>{name}</span>;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className={className} />}>{name}</TooltipTrigger>
+      <TooltipContent>{membership === "visitor" ? "Not a member" : "No storage access"}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function WorkLine({ work }: { work: Work }) {
   return (
     <div className="area-details flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] font-bold text-muted-foreground">
-      {work.names.length ? (
-        <span className="flex min-w-0 items-center gap-1.5">
+      {work.people.length ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Users className="size-[14px] shrink-0" strokeWidth={2.4} />
-          <span className="font-extrabold text-foreground">{work.names.join(", ")}</span>
+          {work.people.map((p, i) => (
+            <Person key={`${i}:${p.name}`} name={p.name} membership={p.membership} />
+          ))}
         </span>
       ) : null}
-      {work.names.length && work.secondsLeft !== null ? <span className="text-faint">·</span> : null}
+      {work.people.length && work.secondsLeft !== null ? <span className="text-faint">·</span> : null}
       {work.secondsLeft !== null && work.doneAt !== null ? (
         <Tooltip>
           <TooltipTrigger render={<span className="flex items-center gap-1.5 tabular-nums" />}>

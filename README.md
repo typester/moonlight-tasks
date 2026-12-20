@@ -17,9 +17,9 @@ Not affiliated with or endorsed by Clockwork Labs.
   can help** keeps just the tasks you can work on. The name stays in your browser.
 - The bell sends a notification for each new task in the professions you pick, while the page is open (on a phone,
   only while the browser is in front).
-- **Details** adds a line to each task being worked on: who is on it now, and the time left at their pace. While it
-  is on and the page is in sight, the page also reads the players' actions around the claim's stations, about three
-  times the data.
+- **Details** adds a line to each task being worked on: who is on it now, the others marked as owners are, and the
+  time left at their pace. While it is on and the page is in sight, the page also reads the players' actions around
+  the claim's stations, about three times the data.
 
 ## How it works
 
