@@ -124,9 +124,11 @@ function ItemIcon({ task }: { task: Task }) {
           onError={() => setFailed(true)}
         />
       ) : null}
-      <span className="absolute -right-[5px] -bottom-[5px] rounded-full border-[1.5px] border-border bg-card px-1.5 text-[10px] leading-[17px] font-black">
-        T{task.itemTier || task.stationTier}
-      </span>
+      {task.itemTier < 0 ? null : (
+        <span className="absolute -right-[5px] -bottom-[5px] rounded-full border-[1.5px] border-border bg-card px-1.5 text-[10px] leading-[17px] font-black">
+          T{task.itemTier || task.stationTier}
+        </span>
+      )}
     </div>
   );
 }

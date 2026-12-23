@@ -69,6 +69,7 @@ export interface Task {
   levels: Need[];
   tools: ToolNeed[];
   item: string;
+  /** -1 for an item without a tier, 0 until the item is read. */
   itemTier: number;
   icon: string;
   count: number;
