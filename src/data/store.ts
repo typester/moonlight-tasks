@@ -4,8 +4,9 @@
 // The claim's region (idc-14 for Moonlight Harbor) is read live: the claim, its members and buildings, the whole
 // region's public crafts (filtered here to the claim's stations: a join filtered on the claim is slow on bitcraftsync
 // and streams no change on bitjita), and the progress of each public craft at those stations by its entity id.
-// With Details on and the page in sight, the same feed also streams every player's actions in the chunks holding the
-// claim's stations, which says who swings each public craft (workers.ts); about three times the messages.
+// With Details on, the same feed also streams every swing at those crafts (craft_event), which says who is on each
+// (workers.ts) and what each did (contributions.ts), in a hidden tab too. relay.bitjita.com refuses event tables; there
+// it streams every player's actions in the chunks holding the claim's stations instead, about three times the messages.
 
 import { CLAIM_ID, CLAIM_NAME } from "@/config";
 import { levelOf } from "@/levels";
@@ -16,6 +17,7 @@ import type { Tables } from "@/relay/protocol";
 import { regionModuleOfEntity } from "@/relay/relays";
 import type { Row } from "@/relay/schema";
 import { getSettings } from "@/settings";
+import { Contributions, sharesOf } from "./contributions";
 import { Descs, GLOBAL_MODULE, GLOBAL_TABLES, type Skill } from "./descs";
 import { initialLoadDone, LOAD_GIVE_UP_MS } from "./loading";
 import { NewTasks } from "./newTasks";
@@ -23,7 +25,7 @@ import { notificationText, shouldNotify } from "./notifyRules";
 import { Pace } from "./pace";
 import { lookUp, validName } from "./player";
 import { buildTasks, membershipOf, type Ability, type ClaimRows, type Member, type Membership, type Station, type Task } from "./tasks";
-import { Workers } from "./workers";
+import { readSwings, Workers } from "./workers";
 
 export const CLAIM_MODULE = regionModuleOfEntity(CLAIM_ID);
 
@@ -33,6 +35,7 @@ const REGION_TABLES = [
   "building_state",
   "public_progressive_action_state",
   "progressive_action_state",
+  "craft_event",
   "player_action_state",
   "location_state",
   "experience_state",
@@ -43,6 +46,8 @@ const ACTIVE_MS = 60_000;
 const PENDING_MS = 3 * 60_000;
 const TOOLBELT = 1;
 const CHUNKS_RETRY_MS = 30_000;
+/** Progress moving this long without one craft_event: the relay stopped streaming them. */
+const SILENT_MS = 10_000;
 
 export type Lookup = "none" | "looking" | "found" | "missing" | "failed";
 
@@ -63,13 +68,27 @@ export interface Snapshot {
   player: PlayerView;
   /** Skills to pick for notifications: the professions, and any other skill a task needs. */
   notifySkills: Skill[];
-  /** With Details on: who is working on a task and its time left, for the tasks with either. */
+  /** With Details on: who works or worked on a task and its time left, for the tasks with either. */
   work: Map<string, Work>;
 }
 
+export interface Contributor {
+  id: string;
+  /** "…" while it is being read. */
+  name: string;
+  /** As for an owner. */
+  membership: Membership;
+  /** Their part of the whole craft; null until a swing of theirs is counted. */
+  share: string | null;
+}
+
 export interface Work {
-  /** In the order they started on it; the name "…" while it is being read. Membership as for an owner. */
-  people: { name: string; membership: Membership }[];
+  /** On it now, in the order they started. */
+  people: Contributor[];
+  /** Worked on it while the page watched and not on it now, the largest part first. */
+  earlier: Contributor[];
+  /** The part done while the page was not watching. */
+  untracked: string | null;
   secondsLeft: number | null;
   /** When it should be done at this pace (ms), with secondsLeft. */
   doneAt: number | null;
@@ -104,8 +123,9 @@ class Store {
   private firstAnswerAt: number | null = null;
   private playerToken = 0;
   private details = getSettings().details;
-  private visible = typeof document === "undefined" || document.visibilityState !== "hidden";
   private workers = new Workers();
+  private contributions = new Contributions();
+  private silentSince: number | null = null;
   private pace = new Pace();
   /** The claim's stations, and the chunks they stand in, once read for them. */
   private stationKey = "";
@@ -127,32 +147,29 @@ class Store {
     };
     this.descs = new Descs(() => this.schedule());
     this.claimFeed = new Feed(CLAIM_MODULE, REGION_TABLES, (e) => this.onFeed(e), () => this.schedule());
-    this.claimFeed.setQueries(this.claimQueries());
-    setInterval(() => this.schedule(), 15_000);
+    this.subscribeClaim();
+    // Not through schedule(), nor ahead of a rebuild that is waiting: in a tab hidden for long, Chrome runs the timers
+    // set from here once a minute, and one of them would hold back what the feed's messages ask for.
+    setInterval(() => {
+      if (!this.rebuildTimer) this.rebuild();
+    }, 15_000);
     if (typeof document !== "undefined") {
+      const leave = () => this.contributions.save(Date.now(), true);
+      window.addEventListener("pagehide", leave);
       document.addEventListener("visibilitychange", () => {
-        const visible = document.visibilityState !== "hidden";
-        if (visible === this.visible) return;
-        this.visible = visible;
-        if (!visible) this.workers.clear();
-        this.claimFeed.setQueries(this.claimQueries());
-        this.schedule();
+        if (document.visibilityState === "hidden") leave();
       });
     }
   }
 
-  /** Details on or off: the players' actions are read only while on and the page is in sight. */
+  /** Details on or off: the swings are read only while on. */
   setDetails(on: boolean) {
     if (on === this.details) return;
     this.details = on;
     this.workers.clear();
-    this.claimFeed.setQueries(this.claimQueries());
+    this.silentSince = null;
+    this.subscribeClaim();
     this.schedule();
-  }
-
-  /** A change of stations keeps the chunks read before until their new ones are read. */
-  private watchingWork(): boolean {
-    return this.details && this.visible && !!this.chunks?.list.length;
   }
 
   /** Reads which chunks the claim's stations stand in, once for each set of stations. */
@@ -165,7 +182,7 @@ class Store {
         this.chunksReading = false;
         const list = [...new Set((rows.get("location_state") ?? []).map((r) => String(r.chunk_index)))].filter((c) => /^\d+$/.test(c) && c !== "0").sort();
         this.chunks = { key, list };
-        this.claimFeed.setQueries(this.claimQueries());
+        this.subscribeClaim();
         this.schedule();
       },
       () => {
@@ -191,16 +208,24 @@ class Store {
     ];
   }
 
-  private claimQueries(): string[] {
-    return [
+  private subscribeClaim() {
+    const queries = [
       `SELECT * FROM claim_state WHERE entity_id = ${CLAIM_ID}`,
       `SELECT * FROM claim_member_state WHERE claim_entity_id = ${CLAIM_ID}`,
       `SELECT * FROM building_state WHERE claim_entity_id = ${CLAIM_ID}`,
       "SELECT * FROM public_progressive_action_state",
       ...this.progressIds.map((id) => `SELECT * FROM progressive_action_state WHERE entity_id = ${id}`),
       ...(this.player.module === CLAIM_MODULE ? this.playerQueries() : []),
-      ...(this.watchingWork() ? this.chunks!.list.map((c) => `SELECT * FROM player_action_state WHERE chunk_index = ${c}`) : []),
     ];
+    if (!this.details || !this.progressIds.length) {
+      this.claimFeed.setQueries(queries);
+      return;
+    }
+    // A change of stations keeps the chunks read before until their new ones are read.
+    this.claimFeed.setQueries(
+      [...queries, ...this.progressIds.map((id) => `SELECT * FROM craft_event WHERE target_entity_id = ${id}`)],
+      [...queries, ...(this.chunks?.list ?? []).map((c) => `SELECT * FROM player_action_state WHERE chunk_index = ${c}`)],
+    );
   }
 
   private onFeed(e: FeedEvent) {
@@ -208,21 +233,27 @@ class Store {
       this.firstAnswerAt = Date.now();
       setTimeout(() => this.schedule(), LOAD_GIVE_UP_MS + 50);
     }
-    // Not while the actions are not wanted: rows sent before the relay took the subscription without them would
-    // bring back players the switch or a hidden page just cleared.
-    if (!e.initial && this.watchingWork()) this.observeWork(e.inserts);
+    // Not while Details is off: rows sent before the relay took the subscription without them would bring back players
+    // the switch just cleared.
+    if (this.details) this.observeWork(e);
     this.schedule();
   }
 
-  /** A transaction's swing: the public craft rows and Craft actions it inserted (workers.ts). */
-  private observeWork(inserts: Map<string, Row[]>) {
-    const actions = (inserts.get("player_action_state") ?? [])
-      .filter((r) => String(r.action_type).toLowerCase() === "craft")
-      .map((r) => ({ playerId: String(r.entity_id), target: r.target == null ? null : String(r.target) }));
-    if (!actions.length) return;
-    const crafts = new Map<string, string>();
-    for (const r of inserts.get("progressive_action_state") ?? []) crafts.set(String(r.entity_id), String(r.building_entity_id));
-    this.workers.observe({ crafts: [...crafts].map(([id, buildingId]) => ({ id, buildingId })), actions }, Date.now());
+  private observeWork(e: FeedEvent) {
+    const now = Date.now();
+    const { swings, elsewhere, unnamed } = readSwings(e.inserts, e.deletes);
+    for (const id of elsewhere) this.workers.left(id);
+    for (const s of swings) {
+      this.workers.swung(s.playerId, s.craftId, now);
+      if (s.gained > 0) this.contributions.add(s.craftId, s.playerId, s.gained, now);
+    }
+    this.contributions.save(now);
+
+    if (e.initial || swings.length) this.silentSince = null;
+    else if (unnamed && !this.claimFeed.fellBack) {
+      this.silentSince ??= now;
+      if (now - this.silentSince > SILENT_MS) this.claimFeed.fallBack();
+    }
   }
 
   private schedule() {
@@ -243,7 +274,7 @@ class Store {
       () => {
         this.resubTimer = null;
         this.progressIds = this.wantedProgress;
-        this.claimFeed.setQueries(this.claimQueries());
+        this.subscribeClaim();
       },
       this.progressIds.length ? 1500 : 0,
     );
@@ -274,7 +305,7 @@ class Store {
     if (stationsKnown && stations.size) {
       const stationIds = [...stations.keys()].sort();
       this.stationKey = stationIds.join();
-      if (this.details && this.chunks?.key !== this.stationKey) this.readChunks(stationIds);
+      if (this.claimFeed.fellBack && this.chunks?.key !== this.stationKey) this.readChunks(stationIds);
     }
 
     const publicCrafts = new Map<string, { buildingId: string; ownerId: string }>();
@@ -329,7 +360,10 @@ class Store {
       if (s) seenSkills.set(s.id, s);
     }
 
-    if (stationsKnown) this.pace.keep(new Set(publicCrafts.keys()));
+    if (stationsKnown) {
+      this.pace.keep(new Set(publicCrafts.keys()));
+      this.contributions.keep(publicCrafts.keys(), now);
+    }
     const work = this.details ? this.workOf(tasks, members, now) : new Map<string, Work>();
 
     this.snap = {
@@ -346,24 +380,29 @@ class Store {
     this.listeners.forEach((l) => l());
   }
 
-  /** Who is on each task and its time left at the pace of the last two minutes, while its bar pulses. */
+  /** Who is or was on each task, and its time left at the pace of the last two minutes, while its bar pulses. */
   private workOf(tasks: Task[], members: Map<string, Member>, now: number): Map<string, Work> {
     const byCraft = this.workers.byCraft(now);
-    const unknown: string[] = [];
+    const unnamed: string[] = [];
     const out = new Map<string, Work>();
+    const contributor = (id: string, share: string | null): Contributor => {
+      const name = members.get(id)?.name ?? this.descs.names.get(id);
+      if (name === undefined) unnamed.push(id);
+      return { id, name: name ?? "…", membership: membershipOf(id, members), share };
+    };
     for (const task of tasks) {
-      const people = (byCraft.get(task.id) ?? []).map((id) => {
-        const name = members.get(id)?.name ?? this.descs.names.get(id);
-        if (name === undefined) unknown.push(id);
-        return { name: name ?? "…", membership: membershipOf(id, members) };
-      });
+      const working = byCraft.get(task.id) ?? [];
+      const shares = sharesOf(this.contributions.of(task.id), task.progress, task.total);
+      const people = working.map((id) => contributor(id, shares?.byPlayer.get(id) ?? null));
+      const earlier = [...(shares?.byPlayer ?? [])].filter(([id]) => !working.includes(id)).map(([id, share]) => contributor(id, share));
       const active = now - (this.activeAt.get(task.id) ?? 0) < ACTIVE_MS;
       const secondsLeft = active ? this.pace.secondsLeft(task.id, task.total - task.progress, now) : null;
-      if (people.length || secondsLeft !== null) {
-        out.set(task.id, { people, secondsLeft, doneAt: secondsLeft === null ? null : now + secondsLeft * 1000 });
+      if (people.length || shares || secondsLeft !== null) {
+        const doneAt = secondsLeft === null ? null : now + secondsLeft * 1000;
+        out.set(task.id, { people, earlier, untracked: shares?.untracked ?? null, secondsLeft, doneAt });
       }
     }
-    if (unknown.length) this.descs.wantNames(unknown);
+    if (unnamed.length) this.descs.wantNames(unnamed);
     return out;
   }
 
@@ -461,7 +500,7 @@ class Store {
       this.playerFeed = new Feed(module, REGION_TABLES, () => this.schedule(), () => undefined);
       this.playerFeed.setQueries(this.playerQueries());
     }
-    this.claimFeed.setQueries(this.claimQueries());
+    this.subscribeClaim();
     this.schedule();
   }
 
@@ -472,7 +511,7 @@ class Store {
     this.playerFeed = null;
     const wasHere = this.player.module === CLAIM_MODULE;
     this.player = { lookup: "none", name: "" };
-    if (wasHere) this.claimFeed.setQueries(this.claimQueries());
+    if (wasHere) this.subscribeClaim();
   }
 }
 

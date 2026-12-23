@@ -1,9 +1,9 @@
-import { Check, Timer, Users } from "lucide-react";
+import { Check, ExternalLink, History, Timer, Users } from "lucide-react";
 import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { Work } from "@/data/store";
+import type { Contributor, Work } from "@/data/store";
 import { helpOf, type Ability, type Task } from "@/data/tasks";
-import { clockAt, count, effort, short, timeLeft } from "@/format";
+import { clockAt, count, effort, percent, short, timeLeft } from "@/format";
 import { iconUrl } from "@/icons";
 import { skillColor } from "@/skillColors";
 import { cn } from "@/lib/utils";
@@ -14,39 +14,56 @@ interface Props {
   ability: Ability | null;
   isNew: boolean;
   active: boolean;
-  /** With Details on: who is working on it and its time left. */
+  /** With Details on: who works or worked on it and its time left. */
   work?: Work;
 }
 
-/** A name marked as the owner column marks an owner: members plain, the others in its colours and words. */
-function Person({ name, membership }: Work["people"][number]) {
+/** A craft's page on bitjita, which has everyone's part from its start. */
+const bitjitaUrl = (craftId: string) => `https://bitjita.com/crafts/${craftId}`;
+
+/** A name marked as the owner column marks an owner: members plain, the others in its colours and words. Filled for
+ * those on the task now, outlined for those who were earlier. */
+function Person({ person, earlier = false }: { person: Contributor; earlier?: boolean }) {
+  const { name, membership, share } = person;
   const className = cn(
-    "inline-block rounded-full px-[9px] py-px text-[11.5px] font-extrabold",
-    membership === "member" && "bg-soft text-foreground",
-    membership === "claim" && "bg-warn-soft text-warn",
-    membership === "visitor" && "bg-bad-soft text-bad",
+    "inline-flex items-center gap-[5px] rounded-full text-[11.5px] font-extrabold",
+    earlier ? "border-[1.5px] px-2" : "px-[9px] py-px",
+    membership === "member" && (earlier ? "border-border" : "bg-soft text-foreground"),
+    membership === "claim" && (earlier ? "border-warn/35 text-warn" : "bg-warn-soft text-warn"),
+    membership === "visitor" && (earlier ? "border-bad/35 text-bad" : "bg-bad-soft text-bad"),
   );
-  if (membership === "member") return <span className={className}>{name}</span>;
+  const content = (
+    <>
+      {name}
+      {share ? <span className="font-bold tabular-nums">{share}</span> : null}
+    </>
+  );
+  const notes = [
+    earlier ? "Worked on it earlier" : "",
+    membership === "visitor" ? "Not a member" : membership === "claim" ? "No storage access" : "",
+  ].filter(Boolean);
+  if (!notes.length) return <span className={className}>{content}</span>;
   return (
     <Tooltip>
-      <TooltipTrigger render={<span className={className} />}>{name}</TooltipTrigger>
-      <TooltipContent>{membership === "visitor" ? "Not a member" : "No storage access"}</TooltipContent>
+      <TooltipTrigger render={<span className={className} />}>{content}</TooltipTrigger>
+      <TooltipContent>{notes.join(" · ")}</TooltipContent>
     </Tooltip>
   );
 }
 
-function WorkLine({ work }: { work: Work }) {
+function WorkLine({ taskId, work }: { taskId: string; work: Work }) {
+  const past = work.earlier.length > 0 || work.untracked !== null;
   return (
     <div className="area-details flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[12.5px] font-bold text-muted-foreground">
       {work.people.length ? (
         <span className="flex min-w-0 flex-wrap items-center gap-1.5">
           <Users className="size-[14px] shrink-0" strokeWidth={2.4} />
-          {work.people.map((p, i) => (
-            <Person key={`${i}:${p.name}`} name={p.name} membership={p.membership} />
+          {work.people.map((p) => (
+            <Person key={p.id} person={p} />
           ))}
         </span>
       ) : null}
-      {work.people.length && work.secondsLeft !== null ? <span className="text-faint">·</span> : null}
+      {work.people.length && work.secondsLeft !== null ? <span className="hidden text-faint sm:inline">·</span> : null}
       {work.secondsLeft !== null && work.doneAt !== null ? (
         <Tooltip>
           <TooltipTrigger render={<span className="flex items-center gap-1.5 tabular-nums" />}>
@@ -55,6 +72,33 @@ function WorkLine({ work }: { work: Work }) {
           </TooltipTrigger>
           <TooltipContent>Done around {clockAt(work.doneAt, Date.now())} at this pace</TooltipContent>
         </Tooltip>
+      ) : null}
+      {past && (work.people.length || work.secondsLeft !== null) ? <span className="hidden text-faint sm:inline">·</span> : null}
+      {past ? (
+        <span className="flex min-w-0 basis-full flex-wrap items-center gap-1.5 sm:basis-auto">
+          <History className="size-[14px] shrink-0" strokeWidth={2.4} />
+          {work.earlier.map((p) => (
+            <Person key={p.id} person={p} earlier />
+          ))}
+          {work.untracked ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <a
+                    href={bitjitaUrl(taskId)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center gap-[5px] whitespace-nowrap tabular-nums underline-offset-2 hover:underline"
+                  />
+                }
+              >
+                {work.untracked} not tracked
+                <ExternalLink className="size-[11.5px] shrink-0" strokeWidth={2.4} />
+              </TooltipTrigger>
+              <TooltipContent>Done while this page wasn't watching. See who on bitjita</TooltipContent>
+            </Tooltip>
+          ) : null}
+        </span>
       ) : null}
     </div>
   );
@@ -106,7 +150,7 @@ function Need({ ok, text, you }: { ok: boolean | null; text: string; you?: strin
 
 export function TaskRow({ task, everyone, ability, isNew, active, work }: Props) {
   const help = ability ? helpOf(task, ability) : null;
-  const pct = Math.floor((task.progress / task.total) * 100);
+  const pct = percent(task.progress, task.total);
   const dim = everyone && task.membership !== "member";
   const color = skillColor(task.skill);
   return (
@@ -121,8 +165,24 @@ export function TaskRow({ task, everyone, ability, isNew, active, work }: Props)
 
       <div className="area-what min-w-0">
         <div className="text-[15px] leading-snug font-black sm:truncate">
-          {task.item}
-          <span className="ml-1.5 font-extrabold text-muted-foreground tabular-nums">×{count(task.count)}</span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <a href={bitjitaUrl(task.id)} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline" />
+              }
+            >
+              {task.item}
+              <span className="ml-1.5 font-extrabold whitespace-nowrap text-muted-foreground tabular-nums">
+                ×{count(task.count)}
+                {/* Not between a phone's width and the full one, where the name and the count need its room. */}
+                <ExternalLink
+                  className="ml-[7px] inline-block size-[12.5px] align-[-1px] text-faint sm:hidden xl:inline-block"
+                  strokeWidth={2.4}
+                />
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>Open on bitjita</TooltipContent>
+          </Tooltip>
           {isNew ? (
             <span className="ml-2 inline-block rounded-full bg-sun px-2 py-px align-[2px] text-[10.5px] font-black tracking-wide text-sun-ink">
               NEW
@@ -192,7 +252,7 @@ export function TaskRow({ task, everyone, ability, isNew, active, work }: Props)
         <span className="text-[11.5px] font-bold text-faint">XP left</span>
       </div>
 
-      {work ? <WorkLine work={work} /> : null}
+      {work ? <WorkLine taskId={task.id} work={work} /> : null}
     </div>
   );
 }

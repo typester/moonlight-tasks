@@ -1,7 +1,8 @@
 // A live subscription to one module. It connects to relay.bitcraftsync.app first and to relay.bitjita.com when that
 // fails, comes back after the relays' routine drops, and backs off (1 s doubling to a minute) while both fail.
 // A refused subscription ("module is still loading its initial state", for minutes after a relay restarts) counts as
-// a failed connection, as does an initial answer that never comes.
+// a failed connection, as does an initial answer that never comes; with fallback queries, a relay that refuses the
+// first ones is asked those before that.
 
 import { applyTransaction, parseMessage, subscribeMessage, tablesFromInitial, type Tables } from "./protocol";
 import { PROTOCOL, RELAYS, subscribeUrl } from "./relays";
@@ -19,8 +20,9 @@ export interface FeedEvent {
   initial: boolean;
   touched: Set<string>;
   tables: Tables;
-  /** A transaction's inserted rows by table (empty for a first answer). */
+  /** A transaction's inserted and deleted rows by table (empty for a first answer). */
   inserts: Map<string, Row[]>;
+  deletes: Map<string, Row[]>;
 }
 
 const INITIAL_TIMEOUT_MS = 30_000;
@@ -35,6 +37,8 @@ export class Feed {
   private backoff = 1000;
   private failures = 0;
   private queries: string[] = [];
+  private fallback: string[] | null = null;
+  private refused = false;
   private sent = "";
   private requestId = 0;
   private shapes: Record<string, TableShape> | null = null;
@@ -51,11 +55,24 @@ export class Feed {
     private readonly onInfo: (info: FeedInfo) => void,
   ) {}
 
-  setQueries(queries: string[]) {
+  /** `fallback` is asked instead on a connection whose relay refuses `queries`. */
+  setQueries(queries: string[], fallback: string[] | null = null) {
     this.queries = queries;
+    this.fallback = fallback;
     if (this.closed || !queries.length) return;
     if (!this.ws && !this.retry) void this.connect();
     else this.subscribe();
+  }
+
+  /** Whether this connection is on the fallback queries. */
+  get fellBack(): boolean {
+    return this.refused && this.fallback !== null;
+  }
+
+  /** Takes the fallback queries until this connection ends. */
+  fallBack() {
+    this.refused = true;
+    this.subscribe();
   }
 
   close() {
@@ -92,6 +109,7 @@ export class Feed {
     const ws = new WebSocket(subscribeUrl(RELAYS[this.relay], this.module), PROTOCOL);
     this.ws = ws;
     this.live = false;
+    this.refused = false;
     this.sent = "";
     ws.onopen = () => this.subscribe();
     ws.onmessage = (event) => this.message(ws, String(event.data));
@@ -102,11 +120,12 @@ export class Feed {
 
   private subscribe() {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN || !this.queries.length) return;
-    const key = JSON.stringify(this.queries);
+    const queries = this.refused && this.fallback ? this.fallback : this.queries;
+    if (!ws || ws.readyState !== WebSocket.OPEN || !queries.length) return;
+    const key = JSON.stringify(queries);
     if (key === this.sent) return;
     this.sent = key;
-    ws.send(subscribeMessage(this.queries, ++this.requestId));
+    ws.send(subscribeMessage(queries, ++this.requestId));
     if (this.watchdog) clearTimeout(this.watchdog);
     this.watchdog = setTimeout(() => this.abandon(), INITIAL_TIMEOUT_MS);
   }
@@ -144,13 +163,16 @@ export class Feed {
       this.failures = 0;
       this.backoff = 1000;
       this.setStatus("live");
-      this.onEvent({ initial: true, touched: new Set(this.tables.keys()), tables: this.tables, inserts: new Map() });
+      this.onEvent({ initial: true, touched: new Set(this.tables.keys()), tables: this.tables, inserts: new Map(), deletes: new Map() });
     } else if (msg.kind === "transaction") {
       if (!this.live) return;
-      const { touched, inserts } = applyTransaction(this.tables, msg.tables, this.shapes);
-      if (touched.size) this.onEvent({ initial: false, touched, tables: this.tables, inserts });
+      const { touched, inserts, deletes } = applyTransaction(this.tables, msg.tables, this.shapes);
+      if (touched.size) this.onEvent({ initial: false, touched, tables: this.tables, inserts, deletes });
     } else if (msg.kind === "error") {
-      this.abandon();
+      // A later Subscribe has taken the place of the one refused.
+      if (msg.requestId !== undefined && msg.requestId !== this.requestId) return;
+      if (this.fallback && !this.refused) this.fallBack();
+      else this.abandon();
     }
   }
 

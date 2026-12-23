@@ -13,7 +13,7 @@ export interface TableUpdate {
 export type ServerMessage =
   | { kind: "initial"; tables: TableUpdate[] }
   | { kind: "transaction"; tables: TableUpdate[] }
-  | { kind: "error"; error: string }
+  | { kind: "error"; error: string; requestId?: number }
   | { kind: "other" };
 
 interface WireTable {
@@ -39,7 +39,11 @@ export function parseMessage(text: string): ServerMessage {
     return committed ? { kind: "transaction", tables: tablesOf(committed.tables) } : { kind: "other" };
   }
   if (msg.TransactionUpdateLight) return { kind: "transaction", tables: tablesOf(msg.TransactionUpdateLight.update?.tables) };
-  if (msg.SubscriptionError) return { kind: "error", error: String(msg.SubscriptionError.error ?? "subscription refused") };
+  if (msg.SubscriptionError) {
+    const { error, request_id } = msg.SubscriptionError;
+    const id = request_id?.some ?? request_id;
+    return { kind: "error", error: String(error ?? "subscription refused"), requestId: typeof id === "number" ? id : undefined };
+  }
   return { kind: "other" };
 }
 
@@ -50,6 +54,9 @@ export function subscribeMessage(queries: string[], requestId: number): string {
 /** Rows of a table by primary key. */
 export type TableRows = Map<string, Row>;
 export type Tables = Map<string, TableRows>;
+
+/** Event tables hold no rows: what a transaction inserts into one is passed on, never kept. */
+const EVENT_TABLES = new Set(["craft_event"]);
 
 export function decodeRows(shape: TableShape, rows: unknown[]): Row[] {
   return rows.map((r) => decode(shape.shape, r) as Row);
@@ -70,24 +77,30 @@ export function tablesFromInitial(updates: TableUpdate[], shapes: Record<string,
 
 export interface Applied {
   touched: Set<string>;
-  /** The rows the transaction inserted, by table. One transaction is one reducer call: a swing's rows come together. */
+  /** The rows the transaction inserted and deleted, by table; an update is both. One transaction is one reducer call:
+   * a swing's rows come together. */
   inserts: Map<string, Row[]>;
+  deletes: Map<string, Row[]>;
 }
 
-/** Applies a transaction to the held tables; returns the tables it touched and the rows it inserted. */
+/** Applies a transaction to the held tables; returns the tables it touched and the rows it changed. */
 export function applyTransaction(tables: Tables, updates: TableUpdate[], shapes: Record<string, TableShape>): Applied {
   const touched = new Set<string>();
   const inserts = new Map<string, Row[]>();
+  const deletes = new Map<string, Row[]>();
   for (const u of updates) {
     const shape = shapes[u.table];
     if (!shape) continue;
-    const rows = tables.get(u.table) ?? new Map();
-    for (const row of decodeRows(shape, u.deletes)) rows.delete(keyOf(shape, row));
+    const deleted = decodeRows(shape, u.deletes);
     const inserted = decodeRows(shape, u.inserts);
-    for (const row of inserted) rows.set(keyOf(shape, row), row);
+    if (deleted.length) deletes.set(u.table, [...(deletes.get(u.table) ?? []), ...deleted]);
     if (inserted.length) inserts.set(u.table, [...(inserts.get(u.table) ?? []), ...inserted]);
-    tables.set(u.table, rows);
     touched.add(u.table);
+    if (EVENT_TABLES.has(u.table)) continue;
+    const rows = tables.get(u.table) ?? new Map();
+    for (const row of deleted) rows.delete(keyOf(shape, row));
+    for (const row of inserted) rows.set(keyOf(shape, row), row);
+    tables.set(u.table, rows);
   }
-  return { touched, inserts };
+  return { touched, inserts, deletes };
 }

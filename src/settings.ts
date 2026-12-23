@@ -14,7 +14,7 @@ export interface Settings {
   notify: NotifyPrefs;
   // null follows the system's colours.
   theme: Theme | null;
-  // Who is working on each task and its time left; reads every player's actions at the claim's stations while on.
+  // Who is working on each task, what each did and its time left; the swings are read, and counted, only while on.
   details: boolean;
 }
 

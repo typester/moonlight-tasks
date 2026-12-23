@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { effort, parseXp, short } from "@/format";
+import { effort, parseXp, percent, short } from "@/format";
 import { levelOf, xpForLevel } from "@/levels";
 
 describe("levels", () => {
@@ -20,6 +20,11 @@ describe("numbers", () => {
     expect(short(812)).toBe("812");
     expect(effort(2_400_000)).toBe("2.40M");
     expect(effort(269_000)).toBe("269k");
+  });
+
+  it("rounds a percent down", () => {
+    expect(percent(999, 1000)).toBe(99);
+    expect(percent(29, 100)).toBe(29);
   });
 
   it("reads a least XP typed as 50k, 1.5M or digits", () => {
