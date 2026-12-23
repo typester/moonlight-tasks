@@ -1,6 +1,8 @@
 // How much each player did on each public craft while Details was on and the page open, kept in this browser. Nothing
 // says who did the rest here: it is what the craft's own progress has beyond what was seen.
 
+import { percent } from "@/format";
+
 const KEY = "contributions:v1";
 const SAVE_EVERY_MS = 5_000;
 /** A craft off the list is kept this long: one made private for a moment comes back. */
@@ -87,8 +89,8 @@ export interface Shares {
   untracked: string | null;
 }
 
-const percent = (part: number, total: number) => {
-  const n = Math.round((part / total) * 100);
+const shareOf = (part: number, total: number) => {
+  const n = percent(part, total);
   return n ? `${n}%` : "<1%";
 };
 
@@ -98,7 +100,7 @@ export function sharesOf(amounts: [playerId: string, amount: number][], progress
   if (!seen) return null;
   const unseen = progress - seen;
   return {
-    byPlayer: new Map(amounts.map(([playerId, amount]) => [playerId, percent(amount, total)])),
-    untracked: unseen * 100 >= total ? percent(unseen, total) : null,
+    byPlayer: new Map(amounts.map(([playerId, amount]) => [playerId, shareOf(amount, total)])),
+    untracked: unseen * 100 >= total ? shareOf(unseen, total) : null,
   };
 }

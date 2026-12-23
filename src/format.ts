@@ -23,6 +23,11 @@ export function count(n: number): string {
   return n.toLocaleString("en-US");
 }
 
+/** A whole percent, rounded down: 99.9% is not done, and the parts of a task never add up to more than its bar says. */
+export function percent(part: number, total: number): number {
+  return Math.floor((part * 100) / total);
+}
+
 /** Time left, roughly: <1m, ~26m, ~1h 47m, ~1d 13h. */
 export function timeLeft(seconds: number): string {
   if (seconds < 60) return "<1m";

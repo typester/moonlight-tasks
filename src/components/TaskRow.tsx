@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Contributor, Work } from "@/data/store";
 import { helpOf, type Ability, type Task } from "@/data/tasks";
-import { clockAt, count, effort, short, timeLeft } from "@/format";
+import { clockAt, count, effort, percent, short, timeLeft } from "@/format";
 import { iconUrl } from "@/icons";
 import { skillColor } from "@/skillColors";
 import { cn } from "@/lib/utils";
@@ -150,7 +150,7 @@ function Need({ ok, text, you }: { ok: boolean | null; text: string; you?: strin
 
 export function TaskRow({ task, everyone, ability, isNew, active, work }: Props) {
   const help = ability ? helpOf(task, ability) : null;
-  const pct = Math.floor((task.progress / task.total) * 100);
+  const pct = percent(task.progress, task.total);
   const dim = everyone && task.membership !== "member";
   const color = skillColor(task.skill);
   return (

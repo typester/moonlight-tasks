@@ -127,15 +127,21 @@ describe("sharesOf", () => {
   it("gives each player's part of the whole craft, and the part not seen", () => {
     const shares = sharesOf([[ANNA, 180], [BEN, 34]], 400, 1000);
     expect([...shares!.byPlayer]).toEqual([[ANNA, "18%"], [BEN, "3%"]]);
-    expect(shares!.untracked).toBe("19%");
+    expect(shares!.untracked).toBe("18%");
+  });
+
+  it("never adds up to more than the bar says", () => {
+    const shares = sharesOf([[ANNA, 17]], 29, 1000);
+    expect([...shares!.byPlayer.values()]).toEqual(["1%"]);
+    expect(shares!.untracked).toBe("1%");
   });
 
   it("gives nothing while nothing was seen, and all of it from the first swing", () => {
     expect(sharesOf([], 400, 1000)).toBeNull();
     const first = sharesOf([[ANNA, 1]], 400, 1000);
     expect([...first!.byPlayer.values()]).toEqual(["<1%"]);
-    expect(first!.untracked).toBe("40%");
-    expect([...sharesOf([[ANNA, 6], [BEN, 4]], 400, 1000)!.byPlayer.values()]).toEqual(["1%", "<1%"]);
+    expect(first!.untracked).toBe("39%");
+    expect([...sharesOf([[ANNA, 10], [BEN, 9]], 400, 1000)!.byPlayer.values()]).toEqual(["1%", "<1%"]);
   });
 
   it("leaves an unseen part under 1% out", () => {
