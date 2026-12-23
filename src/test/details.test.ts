@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clockAt, timeLeft } from "@/format";
 import { Pace, PACE_WINDOW_MS } from "@/data/pace";
-import { Workers, WORKING_FOR_MS } from "@/data/workers";
+import { readSwings, Workers, WORKING_FOR_MS } from "@/data/workers";
 
 // Made-up ids: not real players, crafts or stations.
 const STATION = "5001";
@@ -11,68 +11,99 @@ const CRAFT_B = "8002";
 const ANNA = "7001";
 const BEN = "7002";
 
-const swing = (craft: { id: string; buildingId: string }[], ...actions: [string, string | null][]) => ({
-  crafts: craft,
-  actions: actions.map(([playerId, target]) => ({ playerId, target })),
-});
-const a = { id: CRAFT_A, buildingId: STATION };
-const b = { id: CRAFT_B, buildingId: STATION };
+const craft = (id: string, progress: number) => ({ entity_id: id, building_entity_id: STATION, progress });
+const action = (playerId: string, target: string | null, type = "craft") => ({ entity_id: playerId, action_type: type, target });
+const rows = (tables: Record<string, Record<string, unknown>[]>) => new Map(Object.entries(tables));
 
-describe("Workers", () => {
-  it("puts a player on the craft their swing came beside, in the order they started", () => {
-    const w = new Workers();
-    w.observe(swing([a], [BEN, STATION]), 1000);
-    w.observe(swing([a], [ANNA, STATION]), 2000);
-    w.observe(swing([a], [BEN, STATION]), 3000);
-    expect(w.byCraft(3000).get(CRAFT_A)).toEqual([BEN, ANNA]);
+describe("readSwings", () => {
+  it("takes who, which craft and how much from a craft_event", () => {
+    const read = readSwings(
+      rows({
+        craft_event: [{ actor_entity_id: ANNA, target_entity_id: CRAFT_A, progress: 12, is_crit: false }],
+        progressive_action_state: [craft(CRAFT_A, 112)],
+      }),
+      rows({ progressive_action_state: [craft(CRAFT_A, 100)] }),
+    );
+    expect(read).toEqual({ swings: [{ playerId: ANNA, craftId: CRAFT_A, gained: 12 }], elsewhere: [], unnamed: false });
   });
 
-  it("tells two crafts of one station apart by the row that came with the swing", () => {
+  it("reads a swing from the player's action beside the craft's row, at its start and at its end", () => {
+    const before = rows({ progressive_action_state: [craft(CRAFT_A, 100)] });
+    const start = readSwings(rows({ player_action_state: [action(ANNA, STATION)], progressive_action_state: [craft(CRAFT_A, 100)] }), before);
+    expect(start.swings).toEqual([{ playerId: ANNA, craftId: CRAFT_A, gained: 0 }]);
+    const end = readSwings(rows({ player_action_state: [action(ANNA, STATION)], progressive_action_state: [craft(CRAFT_A, 112)] }), before);
+    expect(end.swings).toEqual([{ playerId: ANNA, craftId: CRAFT_A, gained: 12 }]);
+  });
+
+  it("counts a player's swing once when two rows of theirs come beside it", () => {
+    const read = readSwings(
+      rows({ player_action_state: [action(ANNA, STATION), action(ANNA, STATION)], progressive_action_state: [craft(CRAFT_A, 112)] }),
+      rows({ progressive_action_state: [craft(CRAFT_A, 100)] }),
+    );
+    expect(read.swings).toEqual([{ playerId: ANNA, craftId: CRAFT_A, gained: 12 }]);
+  });
+
+  it("says who swung at something other than a public craft", () => {
+    const read = readSwings(rows({ player_action_state: [action(ANNA, OTHER_STATION), action(BEN, null, "extract")] }), rows({}));
+    expect(read).toEqual({ swings: [], elsewhere: [ANNA], unnamed: false });
+  });
+
+  it("names nobody for several crafts, an action at another station or progress alone, and says so", () => {
+    const before = rows({ progressive_action_state: [craft(CRAFT_A, 100), craft(CRAFT_B, 50)] });
+    const nobody = { swings: [], elsewhere: [], unnamed: true };
+    const two = [craft(CRAFT_A, 112), craft(CRAFT_B, 50)];
+    expect(readSwings(rows({ player_action_state: [action(ANNA, STATION)], progressive_action_state: two }), before)).toEqual(nobody);
+    const one = [craft(CRAFT_A, 112)];
+    expect(readSwings(rows({ player_action_state: [action(ANNA, OTHER_STATION)], progressive_action_state: one }), before)).toEqual(nobody);
+    expect(readSwings(rows({ player_action_state: [action(ANNA, null)], progressive_action_state: one }), before)).toEqual(nobody);
+    expect(readSwings(rows({ progressive_action_state: one }), before)).toEqual(nobody);
+  });
+
+  it("takes a craft's first row, and one that did not move, for no progress", () => {
+    expect(readSwings(rows({ progressive_action_state: [craft(CRAFT_A, 100)] }), rows({})).unnamed).toBe(false);
+    const same = rows({ progressive_action_state: [craft(CRAFT_A, 100)] });
+    expect(readSwings(same, same).unnamed).toBe(false);
+  });
+});
+
+describe("Workers", () => {
+  it("lists the players on each craft in the order they started", () => {
     const w = new Workers();
-    w.observe(swing([a], [ANNA, STATION]), 1000);
-    w.observe(swing([b], [BEN, STATION]), 1000);
-    const by = w.byCraft(1500);
-    expect(by.get(CRAFT_A)).toEqual([ANNA]);
-    expect(by.get(CRAFT_B)).toEqual([BEN]);
+    w.swung(BEN, CRAFT_A, 1000);
+    w.swung(ANNA, CRAFT_A, 2000);
+    w.swung(BEN, CRAFT_A, 3000);
+    expect(w.byCraft(3000).get(CRAFT_A)).toEqual([BEN, ANNA]);
   });
 
   it("moves a player to the craft of their latest swing", () => {
     const w = new Workers();
-    w.observe(swing([a], [ANNA, STATION]), 1000);
-    w.observe(swing([b], [ANNA, STATION]), 2000);
+    w.swung(ANNA, CRAFT_A, 1000);
+    w.swung(ANNA, CRAFT_B, 2000);
     const by = w.byCraft(2000);
     expect(by.has(CRAFT_A)).toBe(false);
     expect(by.get(CRAFT_B)).toEqual([ANNA]);
   });
 
-  it("takes a player off when a swing of theirs comes beside no public craft", () => {
+  it("takes a player off who left", () => {
     const w = new Workers();
-    w.observe(swing([a], [ANNA, STATION]), 1000);
-    w.observe(swing([], [ANNA, STATION]), 2000);
+    w.swung(ANNA, CRAFT_A, 1000);
+    w.left(ANNA);
     expect(w.byCraft(2000).size).toBe(0);
-  });
-
-  it("learns nothing from a transaction with several crafts, or an action at another station", () => {
-    const w = new Workers();
-    w.observe(swing([a, b], [ANNA, STATION]), 1000);
-    w.observe(swing([a], [BEN, OTHER_STATION]), 1000);
-    w.observe(swing([a], [BEN, null]), 1000);
-    expect(w.byCraft(1000).size).toBe(0);
   });
 
   it("lets a player go a minute after their last swing, and starts them afresh after", () => {
     const w = new Workers();
-    w.observe(swing([a], [ANNA, STATION]), 1000);
-    w.observe(swing([a], [BEN, STATION]), 5000);
+    w.swung(ANNA, CRAFT_A, 1000);
+    w.swung(BEN, CRAFT_A, 5000);
     expect(w.byCraft(1000 + WORKING_FOR_MS - 1).get(CRAFT_A)).toEqual([ANNA, BEN]);
     expect(w.byCraft(1000 + WORKING_FOR_MS).get(CRAFT_A)).toEqual([BEN]);
-    w.observe(swing([a], [ANNA, STATION]), 1000 + WORKING_FOR_MS + 1);
+    w.swung(ANNA, CRAFT_A, 1000 + WORKING_FOR_MS + 1);
     expect(w.byCraft(1000 + WORKING_FOR_MS + 1).get(CRAFT_A)).toEqual([BEN, ANNA]);
   });
 
   it("forgets everyone on clear", () => {
     const w = new Workers();
-    w.observe(swing([a], [ANNA, STATION]), 1000);
+    w.swung(ANNA, CRAFT_A, 1000);
     w.clear();
     expect(w.byCraft(1000).size).toBe(0);
   });

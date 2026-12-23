@@ -86,6 +86,7 @@ describe("messages", () => {
     const applied = applyTransaction(tables, update.tables, shapes);
     expect(applied.touched).toEqual(new Set(["thing_state"]));
     expect(applied.inserts.get("thing_state")?.map((r) => r.name)).toEqual(["New"]);
+    expect(applied.deletes.get("thing_state")?.map((r) => r.name)).toEqual(["Old"]);
     expect(tables.get("thing_state")?.size).toBe(1);
     expect(tables.get("thing_state")?.get(ID)?.name).toBe("New");
   });
@@ -99,7 +100,26 @@ describe("messages", () => {
     const applied = applyTransaction(tables, update.tables, shapes);
     expect(applied.touched).toEqual(new Set(["thing_state"]));
     expect(applied.inserts.size).toBe(0);
+    expect(applied.deletes.get("thing_state")?.map((r) => r.name)).toEqual(["Old"]);
     expect(tables.get("thing_state")?.size).toBe(0);
+  });
+
+  it("passes an event table's rows on without keeping them", () => {
+    const events = { craft_event: { pk: [], shape: { p: [["actor_entity_id", "big"], ["progress", "num"]] } as Shape } };
+    const tables = new Map();
+    for (const progress of [12, 12]) {
+      const applied = applyTransaction(tables, [{ table: "craft_event", inserts: [[ID, progress]], deletes: [] }], events);
+      expect(applied.touched).toEqual(new Set(["craft_event"]));
+      expect(applied.inserts.get("craft_event")).toEqual([{ actor_entity_id: ID, progress: 12 }]);
+    }
+    expect(tables.size).toBe(0);
+  });
+
+  it("reads which request was refused", () => {
+    const refused = (id: string) => parseMessage(`{"SubscriptionError":{"request_id":${id},"query_id":{"none":[]},"error":"no"}}`);
+    expect(refused('{"some":7}')).toEqual({ kind: "error", error: "no", requestId: 7 });
+    expect(refused("7")).toEqual({ kind: "error", error: "no", requestId: 7 });
+    expect(refused('{"none":[]}')).toEqual({ kind: "error", error: "no" });
   });
 
   it("reads a refused subscription", () => {

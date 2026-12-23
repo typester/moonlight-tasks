@@ -131,7 +131,10 @@ export function Controls({ player, counts }: { player: PlayerView; counts: Count
             Details
           </label>
         </TooltipTrigger>
-        <TooltipContent>Who is working on each task, and when it should be done at their pace</TooltipContent>
+        <TooltipContent>
+          Who is working on each task, how much each person did while this page was open, and when it should be done at
+          their pace
+        </TooltipContent>
       </Tooltip>
       <div className="ml-auto flex items-center gap-2 text-[13px] font-bold text-muted-foreground">
         <span className="hidden sm:inline">Sort</span>
