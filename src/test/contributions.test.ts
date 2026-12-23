@@ -130,12 +130,12 @@ describe("sharesOf", () => {
     expect(shares!.untracked).toBe("19%");
   });
 
-  it("gives nothing until 1% of the craft was seen", () => {
+  it("gives nothing while nothing was seen, and all of it from the first swing", () => {
     expect(sharesOf([], 400, 1000)).toBeNull();
-    expect(sharesOf([[ANNA, 5], [BEN, 4]], 400, 1000)).toBeNull();
-    const shares = sharesOf([[ANNA, 6], [BEN, 4]], 400, 1000);
-    expect([...shares!.byPlayer.values()]).toEqual(["1%", "<1%"]);
-    expect(shares!.untracked).toBe("39%");
+    const first = sharesOf([[ANNA, 1]], 400, 1000);
+    expect([...first!.byPlayer.values()]).toEqual(["<1%"]);
+    expect(first!.untracked).toBe("40%");
+    expect([...sharesOf([[ANNA, 6], [BEN, 4]], 400, 1000)!.byPlayer.values()]).toEqual(["1%", "<1%"]);
   });
 
   it("leaves an unseen part under 1% out", () => {

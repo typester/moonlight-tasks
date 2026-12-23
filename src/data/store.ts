@@ -78,7 +78,7 @@ export interface Contributor {
   name: string;
   /** As for an owner. */
   membership: Membership;
-  /** Their part of the whole craft, once the page has seen enough of it. */
+  /** Their part of the whole craft; null until a swing of theirs is counted. */
   share: string | null;
 }
 

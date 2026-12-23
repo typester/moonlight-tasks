@@ -92,10 +92,10 @@ const percent = (part: number, total: number) => {
   return n ? `${n}%` : "<1%";
 };
 
-/** The shares to show of a craft, or null until what was seen reaches 1% of it: only "not tracked" would say nothing. */
+/** The shares to show of a craft, or null while nothing of it was seen: only "not tracked" would say nothing. */
 export function sharesOf(amounts: [playerId: string, amount: number][], progress: number, total: number): Shares | null {
   const seen = amounts.reduce((sum, [, amount]) => sum + amount, 0);
-  if (seen * 100 < total) return null;
+  if (!seen) return null;
   const unseen = progress - seen;
   return {
     byPlayer: new Map(amounts.map(([playerId, amount]) => [playerId, percent(amount, total)])),

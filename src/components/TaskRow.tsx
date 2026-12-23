@@ -63,7 +63,7 @@ function WorkLine({ taskId, work }: { taskId: string; work: Work }) {
           ))}
         </span>
       ) : null}
-      {work.people.length && work.secondsLeft !== null ? <span className="text-faint">·</span> : null}
+      {work.people.length && work.secondsLeft !== null ? <span className="hidden text-faint sm:inline">·</span> : null}
       {work.secondsLeft !== null && work.doneAt !== null ? (
         <Tooltip>
           <TooltipTrigger render={<span className="flex items-center gap-1.5 tabular-nums" />}>

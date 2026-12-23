@@ -127,13 +127,13 @@ describe("the work on each task", () => {
     expect(work()).toBeUndefined();
   });
 
-  it("names who is on a task and each one's part once 1% of it was seen", async () => {
+  it("names who is on a task and each one's part, from the first swing", async () => {
     await open(true, 300);
     expect(feed.queries).toContain(`SELECT * FROM craft_event WHERE target_entity_id = ${CRAFT}`);
-    swing(ANNA, 5);
+    swing(ANNA, 4);
     await wait(500);
-    expect(work()).toMatchObject({ people: [{ name: "Anna", membership: "member", share: null }], earlier: [], untracked: null });
-    swing(ANNA, 95);
+    expect(work()).toMatchObject({ people: [{ name: "Anna", membership: "member", share: "<1%" }], earlier: [], untracked: "30%" });
+    swing(ANNA, 96);
     swing(DAN, 20);
     await wait(1000);
     expect(work()).toMatchObject({
